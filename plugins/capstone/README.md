@@ -15,7 +15,7 @@
 
 1. /capstone:refine-project で全体を仕上げる．範囲を媒体に分解し，refine の媒体スキル（媒体ごとの仕上げのスキル）へ委譲する．媒体が一つだけなら，その媒体スキルを直接使う．
 2. /capstone:commit-changes で変更を記録する．変更を意味の単位に分けてメッセージを提案し，承認を得てからコミットする（push はしない）．
-3. /capstone:release-version で公開する．新しいバージョンを定めてタグと GitHub Release の文面を提案し，承認を得てから push まで行う．
+3. /capstone:release-version で公開する．新しいバージョンを定めてタグと GitHub Release の文面を提案し，承認を得てから push と公開まで行う．
 
 ## 開発
 
