@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 # 出力は UTF-8 に固定する——Git Bash から起動すると Python の既定は cp932 に
@@ -278,6 +279,18 @@ def rel(path: Path) -> str:
 SELF = rel(Path(__file__).resolve())
 
 
+def plugin_dirs() -> list[Path]:
+    """plugins/ 直下のプラグイン——`.claude-plugin/plugin.json` を持つディレクトリ．
+
+    持たないディレクトリは配らない下書きで，公開しない語の検査（リポジトリに
+    入りうる全ファイルに当たる）のほかは，検査の対象にしない．
+    """
+    return sorted(
+        d for d in (REPO / "plugins").iterdir()
+        if (d / ".claude-plugin" / "plugin.json").is_file()
+    )
+
+
 def skill_dirs(plugins: set[str]) -> list[tuple[str, Path]]:
     """全プラグインのスキルディレクトリを (プラグイン, ディレクトリ) で列挙する．"""
     return [
@@ -307,10 +320,7 @@ def check_manifests() -> set[str]:
     marketplace = REPO / ".claude-plugin" / "marketplace.json"
     market = json.loads(marketplace.read_text(encoding="utf-8"))
     listed = {p["name"]: p["source"] for p in market["plugins"]}
-    present = {
-        d.name for d in (REPO / "plugins").iterdir()
-        if (d / ".claude-plugin" / "plugin.json").exists()
-    }
+    present = {d.name for d in plugin_dirs()}
 
     for name in sorted(listed.keys() - present):
         fail(rel(marketplace), f"{name} を載せているが，ディレクトリが無い")
@@ -366,7 +376,7 @@ def check_skills(plugins: set[str]) -> int:
         if verb not in SKILL_VERBS or not SKILL_OBJECT.fullmatch(obj):
             fail(rel(path), f"素の名前 /{d.name} が「動詞-目的語」の形でない")
         # 平仮名で終わらない文は体言止め——短くしても文として成立させる
-        # （refine:refine-docs の「description」）．
+        # （refine:refine-docs の skill-md.md の「description」）．
         plain = re.sub(r"（[^（）]*）", "", fm.get("description", ""))
         for sentence in re.findall(r"[^．]+．", plain):
             if not re.match(r"[ぁ-ん]", sentence[-2]):
@@ -383,13 +393,13 @@ def check_skills(plugins: set[str]) -> int:
 
 
 def markdown() -> list[Path]:
-    """走査対象の Markdown——リポジトリ直下（README・CLAUDE）と plugins/ 配下の全て．"""
+    """走査対象の Markdown——リポジトリ直下（README・CLAUDE）と配布文書の全て．"""
     return sorted(REPO.glob("*.md")) + distributed()
 
 
 def distributed() -> list[Path]:
-    """配布される Markdown——plugins/ 配下の全て．"""
-    return sorted((REPO / "plugins").rglob("*.md"))
+    """配布される Markdown——各プラグインの配下の全て（下書きは配らない）．"""
+    return sorted(md for d in plugin_dirs() for md in d.rglob("*.md"))
 
 
 def prose(md: Path) -> str:
@@ -724,7 +734,7 @@ def fixtures() -> dict[str, str]:
         "pre-first-commit": "git init -q .",
         "commit-only": first,
         "detached-HEAD": f"{first} && git checkout -q --detach",
-        # HEAD を指すタグ＝リリース直後．`git log "$tag..HEAD"` が成功しつつ
+        # HEAD を指すタグ＝リリース直後．`git log HEAD --not --tags` が成功しつつ
         # 空を返す唯一の状態．
         "tag-at-HEAD": f"{first} && git tag v0.1.0",
         "changes-after-tag": (
@@ -750,14 +760,58 @@ GIT_LOCATORS = {
 }
 
 
-def check_dynamic_context(plugins: set[str]) -> int:
-    """SKILL.md の各 !`...` が exit 0 かつ非空の出力を返すか．
+# 動的コンテキストのコマンドは，実行の前に権限の検査を受ける（refine:refine-docs の
+# skill-md.md）．通るのは読むだけのコマンドをパイプと `||` でつないだ形だけで，
+# 検査できない形はスキルの読み込みごと止める．以下は，その形に無い構文とその名前．
+QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+# 出力を捨てるリダイレクトは，何も書かないので通る．
+DISCARD = re.compile(r"\d?>(?:&\d|\s*/dev/null)")
+UNCHECKABLE = {
+    "$": "変数・コマンド置換",
+    "`": "コマンド置換",
+    ";": "`;` で繋いだ文",
+    "&": "`&&`・`&`",
+    "{": "波括弧の組",
+    "}": "波括弧の組",
+    "(": "サブシェル・関数",
+    ")": "サブシェル・関数",
+    "<": "リダイレクト",
+    ">": "リダイレクト",
+    "\n": "複数の行",
+}
+SHELL_SYNTAX = {
+    "if", "then", "elif", "else", "fi", "for", "while", "until", "do", "done",
+    "case", "esac", "function",
+}
 
-    非ゼロ終了はスキルの呼び出しごと止める（refine:refine-docs の
-    skill-md.md）．exit 0 でも出力が空になることはある——タグが HEAD に
-    あるとき `git log "$tag..HEAD"` は成功しつつ何も返さず，`|| echo "（なし）"`
-    の代替文は発火しない．空の節は何を示すのか読み手に分からないので，
-    非空であることも併せて要求する．走査したコマンドの数を返す．
+
+def uncheckable(cmd: str) -> list[str]:
+    """コマンドが持つ，権限の検査を通らない形の名前（無ければ空）．"""
+    found = [
+        "変数・コマンド置換"
+        for q in QUOTED.findall(cmd) if q[0] == '"' and re.search(r"[$`]", q)
+    ]
+    bare = DISCARD.sub(" ", QUOTED.sub("Q", cmd))
+    if re.search(r"['\"]", bare):
+        found.append("閉じない引用符")
+    found += [name for char, name in UNCHECKABLE.items() if char in bare]
+    for segment in re.split(r"[|;&]+", bare):
+        words = segment.split()
+        if words and re.match(r"[A-Za-z_]\w*=", words[0]):
+            found.append("変数への代入")
+        if words and words[0] in SHELL_SYNTAX:
+            found.append("`if` 等の構文")
+    return list(dict.fromkeys(found))
+
+
+def check_dynamic_context(plugins: set[str]) -> int:
+    """SKILL.md の各 !`...` が権限の検査を通る形で，exit 0 かつ非空の出力を返すか．
+
+    検査を通らない形と非ゼロ終了は，どちらもスキルの呼び出しごと止める
+    （refine:refine-docs の skill-md.md）．exit 0 でも出力が空になることはある——
+    タグが HEAD にあるとき `git log HEAD --not --tags` は成功しつつ何も返さず，
+    `|| echo "（なし）"` の代替文は発火しない．空の節は何を示すのか読み手に
+    分からないので，非空であることも併せて要求する．走査したコマンドの数を返す．
     """
     commands: list[tuple[str, str]] = []
     for _, d in skill_dirs(plugins):
@@ -768,6 +822,11 @@ def check_dynamic_context(plugins: set[str]) -> int:
             commands.append((rel(path), cmd))
     if not commands:
         return 0
+
+    for where, cmd in commands:
+        faults = uncheckable(cmd)
+        if faults:
+            fail(where, f"権限の検査を通らない形（{'，'.join(faults)}）：{cmd}")
 
     sh = sh_path()
     if not sh:
@@ -799,6 +858,44 @@ def check_dynamic_context(plugins: set[str]) -> int:
                     fail(where, f"[{state}] 出力が空：{cmd}")
 
     return len(commands)
+
+
+def check_with_claude(plugins: set[str]) -> int | None:
+    """各プラグインが `claude plugin validate` を，試験を持つものは test も通るか．
+
+    試験を持つとは，`hooks/*.test.*` があることを指す．判定は終了コードで行う——
+    validate の警告と助言（アイコンが無い等）は exit 0 のまま出るので，違反に
+    ならない．CI には Claude Code を入れないので，`claude` の無い環境では検査せず
+    None を返す．走らせたコマンドの数を返す．
+    """
+    claude = shutil.which("claude")
+    if not claude:
+        return None
+    runs = [("validate", name) for name in sorted(plugins)] + [
+        ("test", name) for name in sorted(plugins)
+        if any((REPO / "plugins" / name / "hooks").glob("*.test.*"))
+    ]
+
+    def run(verb: str, name: str) -> tuple[str, str, int | None]:
+        try:
+            r = subprocess.run(
+                [claude, "plugin", verb, f"plugins/{name}"], cwd=REPO,
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=600,
+            )
+        except subprocess.TimeoutExpired:
+            return verb, name, None
+        return verb, name, r.returncode
+
+    # 一つずつ待つと，試験だけで十数秒かかる．
+    with ThreadPoolExecutor() as pool:
+        results = list(pool.map(lambda job: run(*job), runs))
+    for verb, name, code in results:
+        where = f"plugins/{name}"
+        if code is None:
+            fail(where, f"claude plugin {verb} が時間内に終わらない")
+        elif code != 0:
+            fail(where, f"claude plugin {verb} が exit {code} で終わる")
+    return len(runs)
 
 
 def check_commits() -> int:
@@ -859,9 +956,10 @@ def main() -> int:
     """全ての検査を走らせ，違反ゼロなら 0，一つでもあれば 1 を返す．
 
     対象が0件の検査は，何も見ずに合格したのと見分けがつかないので違反に数える．
+    環境が欠けて検査しなかったもの（件数が None）は，件数の行に「未検査」と出す．
     """
     plugins = check_manifests()
-    counts = {
+    counts: dict[str, int | None] = {
         "プラグイン": len(plugins),
         "スキル": check_skills(plugins),
         "リンク": check_links(),
@@ -875,12 +973,14 @@ def main() -> int:
         "公開しない語": check_private(),
         "環境語の文書": check_environment(),
         "動的コンテキスト": check_dynamic_context(plugins),
+        "claude plugin": check_with_claude(plugins),
         "コミット": check_commits(),
     }
     for name, count in counts.items():
         if count == 0:
             fail(SELF, f"{name} の検査の対象が0件——当たっていない")
-    print("scan: 対象 " + "・".join(f"{k} {v}" for k, v in counts.items()))
+    shown = (f"{k} {'未検査' if v is None else v}" for k, v in counts.items())
+    print("scan: 対象 " + "・".join(shown))
 
     if violations:
         print(f"scan: 違反 {len(violations)} 件")
