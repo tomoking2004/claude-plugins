@@ -19,9 +19,16 @@ const plain = (path: string): string =>
 
 /**
  * エンジンの代わり：`files` だけがあるファイルシステムで，`cwd` で動くセッション．
- * `dirs` は，ファイルを持たずに在るディレクトリ（`.git` など）．
+ * `dirs` は，ファイルを持たずに在るディレクトリ（`.git` など）．`refused` が真を返すパスは，
+ * 在るかを問うと断る（エンジンがネットワーク上の場所として断るパスの代わり）．
  */
-const world = (on: On, cwd: string, files: Record<string, string>, dirs: readonly string[] = []): void => {
+const world = (
+  on: On,
+  cwd: string,
+  files: Record<string, string>,
+  dirs: readonly string[] = [],
+  refused: (path: string) => boolean = () => false,
+): void => {
   const paths = Object.keys(files).map(plain)
   const folders = new Set([
     ...dirs.map(plain),
@@ -31,7 +38,11 @@ const world = (on: On, cwd: string, files: Record<string, string>, dirs: readonl
     Object.entries(files).find(([name]) => plain(name) === plain(path))?.[1]
 
   on('session.cwd', () => ({ value: cwd }))
-  on('fs.exists', (_, e) => ({ value: text(e.path) !== undefined || folders.has(plain(e.path)) }))
+  on('fs.exists', (_, e) => {
+    if (refused(plain(e.path))) throw new Error(`fs.exists failed: refused`)
+
+    return { value: text(e.path) !== undefined || folders.has(plain(e.path)) }
+  })
   on('fs.read', (_, e) => {
     const found = text(e.path)
     if (found === undefined) throw new Error(`fs.read failed: ENOENT`)
@@ -61,7 +72,7 @@ const brief = async ($: Engine): Promise<string | undefined> =>
   (await $.prompt.context({ blocks: [{ name: 'currentDate', text: '今日' }] })).blocks.find(one => one.name === 'ledger')
     ?.text
 
-const GENERAL = '## 応答の言語\n\nAPI の応答は日本語で返す．\n\n出所：利用者の発言（YYYY-MM-DD）\n'
+const GENERAL = '## 応答の言語\n\nAPI の応答は日本語で返す．\n\n出所：ユーザーの発言（YYYY-MM-DD）\n'
 const API = '## 呼び出しの上限\n\n外部 API は1分に60回で止まる．\n\n出所：`api/client.py` を確かめた（YYYY-MM-DD）\n'
 
 test('.ledger/ が無ければ，塊を足さず，ほかの塊をそのまま通す', async ($, on) => {
@@ -91,7 +102,7 @@ test('general.md を先に，主題のファイルを名前の順に並べ，名
     on,
     '/work/app',
     {
-      '/work/app/.ledger/evaluation.md': '## 比べる指標\n\n手法は精度でなく再現率で比べる．\n\n出所：利用者の発言（YYYY-MM-DD）\n',
+      '/work/app/.ledger/evaluation.md': '## 比べる指標\n\n手法は精度でなく再現率で比べる．\n\n出所：ユーザーの発言（YYYY-MM-DD）\n',
       '/work/app/.ledger/my-general.md': '## 似た名前\n\n主題のファイル．\n',
       '/work/app/.ledger/general.md': GENERAL,
       '/work/app/.ledger/api.md': API,
@@ -157,14 +168,46 @@ test('Windows のパスでも上へたどる', async ($, on) => {
   expect(text).toContain('API の応答は日本語で返す．')
 })
 
+test('ネットワーク上の場所として断られて在処を調べられなければ，無いと見なさず，調べられなかったことを渡す', async ($, on) => {
+  world(on, '\\\\server\\share\\app', { '\\\\server\\share\\app\\.ledger\\general.md': GENERAL }, [], () => true)
+
+  const text = (await brief($)) ?? ''
+  expect(text).toContain('調べられなかった')
+  expect(text).toContain('server')
+  expect(text).toContain('ユーザーに一度伝える')
+  expect(text).not.toContain('API の応答は日本語で返す．')
+  expect(text).not.toContain('/ledger:update-ledger')
+})
+
+test('作業ディレクトリの記録が在れば，上の階を調べられなくても使う', async ($, on) => {
+  world(on, '/work/app', { '/work/app/.ledger/general.md': GENERAL }, [], path => !path.startsWith('/work/app/.ledger'))
+
+  expect(await brief($)).toContain('API の応答は日本語で返す．')
+})
+
+test('上の階の在処を調べられなければ，その先の記録を使わず，調べられなかったことを渡す', async ($, on) => {
+  world(
+    on,
+    '/work/app/src',
+    { '/work/app/.ledger/general.md': GENERAL, '/work/.ledger/general.md': '## 上の階\n\n別の記録．\n' },
+    ['/work/app/.git'],
+    path => path === '/work/app/.ledger',
+  )
+
+  const text = (await brief($)) ?? ''
+  expect(text).toContain('.ledger を調べられなかった')
+  expect(text).not.toContain('API の応答は日本語で返す．')
+  expect(text).not.toContain('別の記録')
+})
+
 test('local/ の記録は，私用と分かる印を付けて同じ形で渡す', async ($, on) => {
   world(
     on,
     '/work/app',
     {
       '/work/app/.ledger/general.md': GENERAL,
-      '/work/app/.ledger/local/general.md': '## 手の空かない週\n\n今月の第3週は，利用者が私用で手が空かない．\n\n出所：利用者の発言（YYYY-MM-DD）\n',
-      '/work/app/.ledger/local/draft.md': '## 草稿の公開\n\n第2章の草稿は，審査が済むまで外に出さない．\n\n出所：利用者の発言（YYYY-MM-DD）\n',
+      '/work/app/.ledger/local/general.md': '## 手の空かない週\n\n今月の第3週は，ユーザーが私用で手が空かない．\n\n出所：ユーザーの発言（YYYY-MM-DD）\n',
+      '/work/app/.ledger/local/draft.md': '## 草稿の公開\n\n第2章の草稿は，審査が済むまで外に出さない．\n\n出所：ユーザーの発言（YYYY-MM-DD）\n',
     },
     ['/work/app/.git'],
   )
@@ -172,7 +215,7 @@ test('local/ の記録は，私用と分かる印を付けて同じ形で渡す'
   const text = (await brief($)) ?? ''
   const mark = text.indexOf('私用の記録')
   expect(mark).toBeGreaterThan(text.indexOf('API の応答は日本語で返す．'))
-  expect(text.indexOf('今月の第3週は，利用者が私用で手が空かない．')).toBeGreaterThan(mark)
+  expect(text.indexOf('今月の第3週は，ユーザーが私用で手が空かない．')).toBeGreaterThan(mark)
   expect(text).toContain('どの仕事にも効く項（local/general.md）：')
   expect(text).toContain('- local/draft.md（')
   expect(text).toContain('：草稿の公開')
@@ -196,8 +239,8 @@ test('題の無いファイルは，名前と字数だけを並べる', async ($
 
 test('全体が上限を超えるなら，general.md も題だけにして全体の字数を告げ，開かせ，整理を勧め，上限を守る', async ($, on) => {
   // general.md 単体は上限に収まり，決まりの要約と合わせると超える大きさにする．
-  const many = Array.from({ length: 40 }, (_, i) => `## 項${i}\n\n${'長い文面．'.repeat(9)}\n\n出所：利用者の発言（YYYY-MM-DD）\n`).join('\n')
-  const own = '## 私用の項\n\n私用の文面．\n\n出所：利用者の発言（YYYY-MM-DD）\n'
+  const many = Array.from({ length: 40 }, (_, i) => `## 項${i}\n\n${'長い文面．'.repeat(9)}\n\n出所：ユーザーの発言（YYYY-MM-DD）\n`).join('\n')
+  const own = '## 私用の項\n\n私用の文面．\n\n出所：ユーザーの発言（YYYY-MM-DD）\n'
   world(
     on,
     '/work/app',

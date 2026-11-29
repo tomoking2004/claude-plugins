@@ -5,7 +5,8 @@
 // そのときの記録が渡る．会話の途中で書いた項は，書いた会話がすでに持っているので渡し直さない．
 // 渡すのは，どの仕事にも効く項（general.md）の全文と，主題ごとのファイルの題と字数と，
 // 書き込みの決まりの要約．決まりの全文は LEDGER.md が持ち，要約はそれと食い違わせない．
-// `.ledger/` が無ければ何も足さない．書き込みは，承認を経てスキルがする．
+// `.ledger/` が無ければ何も足さない．エンジンがネットワーク上の場所として断り，在処を調べられなければ，
+// 無いとは見なさず，調べられなかったことを渡す．書き込みは，承認を経てスキルがする．
 
 import type { EngineInterface, Register } from 'claude-code'
 
@@ -30,16 +31,16 @@ type Depth = 'whole' | 'titles' | 'sizes'
 const note = (guide: string): string =>
   [
     `書き込みの決まり（全文は ${guide}．書くときは /ledger:update-ledger に従う）：`,
-    '- ledger はプロジェクトの中身（目的・仕様・設計の決定・仮説・評価の基準・外の制約・分かったこと・未決の問い）を持つ．作業の仕方（コマンド・書き方の約束・道具・作業フォルダの扱い・してはいけない操作）は CLAUDE.md の領分で，ledger に書かず，番号を振った案とは別に，置き先と文面を利用者に示す．',
-    '- このプロジェクトの中身は，自動メモリへ書かず，ledger の案にする．',
+    '- .ledger/ はプロジェクトの中身（目的・仕様・設計の決定・仮説・評価の基準・外の制約・分かったこと・未決の問い）を持つ．作業の仕方（コマンド・書き方の約束・道具・作業フォルダの扱い・してはいけない操作）は CLAUDE.md の領分で，.ledger/ に書かず，番号を振った案とは別に，置き先と文面をユーザーに示す．',
+    '- このプロジェクトの中身は，自動メモリへ書かず，.ledger/ に書く案にする．',
     '- どの仕事にも効く項は general.md へ，特定の仕事にだけ効く項は <主題>.md へ書く．<主題>.md は，その仕事に触れる前に開く．',
-    '- 書くのは，利用者が述べたか実物で確かめたことで，後の仕事を縛り，コード・差分・CLAUDE.md・自動メモリから読めないことだけ．一度きりの指示・作業の進み具合・利用者自身の好み・推し量ったこと・弱い項は書かない．',
+    '- 書くのは，ユーザーが述べたか実物で確かめたことで，後の仕事を縛り，コード・差分・CLAUDE.md・自動メモリから読めないことだけ．一度きりの指示・作業の進み具合・ユーザー自身の好み・推し量ったこと・弱い項は書かない．',
     '- 記録に値することがあった返答では，末尾に番号を振った書き込みの案を添える．作業の途中では示さない．エージェントとして起こされた側は示さず，記録に値することを報告に書く．',
-    '- 項は「## <題>」・1〜3文の文面・「出所：<出所>（YYYY-MM-DD）」の形で書く．出所は「利用者の発言」「`<パス>` を確かめた」「`<コマンド>` の出力を確かめた」のどれか．',
-    '- 案ごとに，操作（足す・改める・消す・移す）・書き先・文面・出所・理由（一行）を並べる．改める・消す・移す案には，前の文面も並べる．示す前に，同じ事柄を持つ項を ledger・CLAUDE.md・自動メモリから検索し，既にあれば示さず，ledger の項と食い違えば改める案にする．利用者が取り消したことは，消す案にする．',
+    '- 項は「## <題>」・1〜3文の文面・「出所：<出所>（YYYY-MM-DD）」の形で書く．出所は「ユーザーの発言」「`<パス>` を確かめた」「`<コマンド>` の出力を確かめた」「`<パス>` から移した」のどれかで，日付はユーザーが案を承認した日（案には示す日の日付で載せる）．',
+    '- 案ごとに，操作（足す・改める・消す・移す）・書き先・文面・出所・理由（一行）を並べる．改める・消す・移す案には，前の文面も並べる．示す前に，同じ事柄を持つ項を .ledger/・CLAUDE.md・自動メモリから検索し，既にあれば示さず，.ledger/ の項と食い違えば改める案にする．ユーザーが取り消したことは，消す案にする．',
     '- 承認は，平文の案へのチャットの返信で受け，選択式の問いでは受けない．',
-    '- 書くのは，利用者が番号か「全部」で認めた案だけで，示した文面のまま書く．答えの無い案と断られた案は，この会話で再び示さない．',
-    '- 個人の事情は追跡される側へ書かず，このプロジェクトの後の仕事を縛るときだけ local/ へ書く．事情から決まった決定は，事情にも理由にも触れない文面で追跡される側へ書く．利用者が私用と言った事柄は，決定でも local/ へ書く．パスワード・鍵・トークンの値は，どこにも書かず，在処だけを書く．',
+    '- 書くのは，ユーザーが番号か「全部」で認めた案だけで，示した文面のまま書く——承認が別の日に届いたときだけ，出所の日付を承認の日に置き換え，案は示し直さない．答えの無い案と断られた案は，この会話で自分から再び示さない．',
+    '- 個人の事情は追跡される側へ書かず，このプロジェクトの後の仕事を縛るときだけ local/ へ書く．事情から決まった決定は，事情にも理由にも触れない文面で追跡される側へ書く．ユーザーが私用と言った事柄は，決定でも local/ へ書く．パスワード・鍵・トークンの値は，どこにも書かず，在処だけを書く．',
   ].join('\n')
 
 /**
@@ -47,7 +48,7 @@ const note = (guide: string): string =>
  * `total` は general.md を全文で載せたときの渡す分の全体の量で，超えたのが一つのファイルでなく全体だと告げる．
  * `generals` は在る general.md の名前（`local/` のものも）で，題に落としたそれを，どの仕事の前にも開かせる．
  */
-const over = (depth: Exclude<Depth, 'whole'>, total: number, generals: readonly string[]): string => {
+const overNotice = (depth: Exclude<Depth, 'whole'>, total: number, generals: readonly string[]): string => {
   const named = generals.join('・')
   const whole = generals.length === 0 ? '' : `${named} を全文で載せると`
   const titled = `${generals.length === 0 ? '' : `${named} も`}題だけを渡す`
@@ -57,7 +58,7 @@ const over = (depth: Exclude<Depth, 'whole'>, total: number, generals: readonly 
     `会話の始まりに渡す分は，${whole}全体で ${total.toLocaleString('en-US')}字になり，` +
     `渡す量の上限（${LIMIT.toLocaleString('en-US')}字）を超えるので，` +
     `${depth === 'titles' ? titled : 'ファイルの名前と字数だけを渡す'}．` +
-    `${open}/ledger:tidy-ledger での整理を，利用者に一度だけ勧める．`
+    `${open}/ledger:tidy-ledger での整理を，ユーザーに一度だけ勧める．`
   )
 }
 
@@ -82,25 +83,46 @@ const lineage = (dir: string, sep: string): string[] => {
   return lead === '/' ? [...dirs, '/'] : dirs
 }
 
-/** 在るか．断られたときと読めない場所は，無いと見なす． */
-const has = ($: EngineInterface, path: string): Promise<boolean> => $.fs.exists(path).catch(() => false)
+/** 調べられなかった（断られた）パスを持つ例外．無いこととは分けて扱う． */
+class Unread extends Error {
+  readonly path: string
+
+  constructor(path: string) {
+    super(`unread: ${path}`)
+    this.path = path
+  }
+}
+
+/** 在るか．ネットワーク上の場所として断られたときは，無いと見なさず `Unread` で拒む． */
+const has = ($: EngineInterface, path: string): Promise<boolean> =>
+  $.fs.exists(path).catch(() => Promise.reject(new Unread(path)))
 
 /**
  * 使う `.ledger/` の在処を返す．作業ディレクトリから git の根まで上へたどり，最初に見つかったもの．
  * git の外では作業ディレクトリのものだけを使う——上の階にある別のプロジェクトの記録を取り違えない．
+ * 作業ディレクトリに在れば，上の階がどうであっても答えはそれなので，上をたどらない．
+ * 答えを決めるまでに調べられないパスがあれば，`Unread` で拒む．
  */
 const locate = async ($: EngineInterface, cwd: string): Promise<string | undefined> => {
   const sep = separator(cwd)
-  const dirs = lineage(cwd, sep)
-  let found: string | undefined
+  const [here = cwd, ...above] = lineage(cwd, sep)
+  if (await has($, join(here, LEDGER, sep))) return join(here, LEDGER, sep)
+  if (await has($, join(here, '.git', sep))) return undefined
 
-  for (const dir of dirs) {
+  let found: string | undefined
+  for (const dir of above) {
     if (found === undefined && (await has($, join(dir, LEDGER, sep)))) found = join(dir, LEDGER, sep)
     if (await has($, join(dir, '.git', sep))) return found
   }
 
-  return found === join(dirs[0] ?? cwd, LEDGER, sep) ? found : undefined
+  return undefined
 }
+
+/** 在処を調べられなかったときに渡す文．記録が無いとは見なさせず，ユーザーに一度伝えさせる． */
+const unreadNotice = (path: string): string =>
+  `このプロジェクトで承認された決定と事実の記録（.ledger/）を探したが，${path} を調べられなかった` +
+  '（ネットワーク上の場所として断られた）．記録が在るか無いかは分からないので，' +
+  '無いものとして進めず，記録に関わる仕事の前に，そのことをユーザーに一度伝える．'
 
 /**
  * `.ledger/`（`sub` を渡せばその下の区画）の記録を読む．記録はその階の `.md` だけから成り，
@@ -174,13 +196,13 @@ const compose = (
   shown: number,
   notice: string | undefined,
 ): string => {
-  const mine = section(own, depth, Math.max(0, shown - main.length))
+  const ownPart = section(own, depth, Math.max(0, shown - main.length))
 
   return [
     `このプロジェクトで承認された決定と事実の記録が ${at} にある．以下は会話の始まりに渡す分で，ほかの項は要るときに開く．`,
     ...(notice === undefined ? [] : [notice]),
     ...section(main, depth, shown),
-    ...(mine.length === 0 ? [] : [`私用の記録（${LOCAL}/．git で追跡しない）：`, ...mine]),
+    ...(ownPart.length === 0 ? [] : [`私用の記録（${LOCAL}/．git で追跡しない）：`, ...ownPart]),
     note(guide),
   ].join('\n\n')
 }
@@ -194,10 +216,11 @@ const fit = (at: string, guide: string, main: readonly Doc[], own: readonly Doc[
 
   const generals = [...main, ...own].filter(isGeneral).map(doc => doc.name)
   const tries = [
-    (): string => compose(at, guide, main, own, 'titles', all, over('titles', total, generals)),
+    (): string => compose(at, guide, main, own, 'titles', all, overNotice('titles', total, generals)),
     ...Array.from(
       { length: all + 1 },
-      (_, omitted) => (): string => compose(at, guide, main, own, 'sizes', all - omitted, over('sizes', total, generals)),
+      (_, omitted) => (): string =>
+        compose(at, guide, main, own, 'sizes', all - omitted, overNotice('sizes', total, generals)),
     ),
   ]
 
@@ -210,7 +233,7 @@ const fit = (at: string, guide: string, main: readonly Doc[], own: readonly Doc[
   return text
 }
 
-/** 作業ディレクトリから見つかる記録を，渡す文にする．記録が無ければ undefined． */
+/** 作業ディレクトリから見つかる記録を，渡す文にする．記録が無ければ undefined，在処を調べられなければ `Unread` で拒む． */
 const brief = async ($: EngineInterface): Promise<string | undefined> => {
   const cwd = await $.session.cwd()
   const at = await locate($, cwd)
@@ -227,7 +250,7 @@ const brief = async ($: EngineInterface): Promise<string | undefined> => {
 export const register: Register = on => {
   on('prompt.context', async ($, e, next) => {
     const ran = await next(e)
-    const text = await brief($).catch(() => undefined)
+    const text = await brief($).catch((no: unknown) => (no instanceof Unread ? unreadNotice(no.path) : undefined))
 
     return text === undefined ? ran : { ...ran, blocks: [...ran.blocks, { name: BLOCK, text }] }
   })
