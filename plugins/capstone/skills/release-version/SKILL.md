@@ -52,7 +52,7 @@ allowed-tools: Bash(git log *) Bash(gh repo view *) Bash(gh release view *)
 
 ## 手順
 
-1. **前提確認**：git リポジトリでなければ，タグを打てないので中断し，`git init` と最初のコミット（/capstone:commit-changes）を促す．デフォルトブランチが判明し現在のブランチと異なれば，切り替えを促して中断する．作業ツリーが汚れていれば中断し /capstone:commit-changes を促す．origin があれば `git fetch origin` し，ブランチが遅れていれば中断して取り込みを促す——bump とタグの後で rebase すると，タグが元のコミットに取り残される．
+1. **前提確認**：git リポジトリでなければ，タグを打てないので中断し，`git init` と最初のコミット（/capstone:commit-changes）を促す．コミットが1件も無ければ（`git rev-parse --verify HEAD` が失敗する），タグを打つ先が無いので中断し，最初のコミットを促す．デフォルトブランチが判明し現在のブランチと異なれば，切り替えを促して中断する．作業ツリーが汚れていれば中断し /capstone:commit-changes を促す．origin があれば `git fetch origin` し，ブランチが遅れていれば中断して取り込みを促す——bump とタグの後で rebase すると，タグが元のコミットに取り残される．
 2. **リリース単位の判定**：バージョンフィールドを持つマニフェスト（`package.json`・`pyproject.toml`・`Cargo.toml`・`plugin.json` 等）をリポジトリ内で探し，マニフェストの置き場（マニフェストのあるディレクトリ．`.claude-plugin/plugin.json` は `.claude-plugin/` の親）を数える——同じ置き場のマニフェストは，幾つあっても一つに数える．以降の手順はリリース単位ごとに独立して行う．
    - **置き場が無い**：**単一パッケージ**（リポジトリ全体が一つのリリース単位）として扱う．版はタグだけが持ち，現バージョンは，その単位の直近のタグ（手順3が定める）の版である．
    - **置き場が一つ**：単一パッケージとして扱う．
