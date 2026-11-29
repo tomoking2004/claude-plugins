@@ -16,4 +16,4 @@
 | 媒体 | スキル |
 | --- | --- |
 | コード（スクリプト・設定を含む） | /refine:refine-code |
-| 文書（README・レポート・Markdown 全般） | /refine:refine-docs |
+| 文書（README・SKILL.md・API 文書・レポート・Markdown 全般） | /refine:refine-docs |
