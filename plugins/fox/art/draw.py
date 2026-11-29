@@ -105,7 +105,7 @@ EYE_COLORS = {   # 開いた目の色
 }
 
 
-class Sleep:
+class Sleepiness:
     """刻み t での，本体の眠気（コンテキストの量）の表れ．level は0〜3で，分身は常に0．
 
     shut：目を閉じる．yawn：あくびの経過（あくび中でなければ None）．
@@ -164,7 +164,7 @@ WORKING = {(t, leaf): working(t, leaf)
 
 
 def fox(
-    t: int, leaf: bool, sl: Sleep,
+    t: int, leaf: bool, sl: Sleepiness,
     eyes: bool = True, dx: int = 0, head: Point = (0, 0),
 ) -> tuple[Image.Image, Pixels]:
     """作業中のキツネの絵と，そのドットの表を返す．役割はこの上に小道具と前足を描く．
@@ -207,7 +207,7 @@ def blinking(t: int, period: int, offset: int) -> bool:
 
 # ── 役割 ────────────────────────────────────────────
 
-def think(t: int, leaf: bool, sl: Sleep) -> Image.Image:
+def think(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
     """考える：ベースキャラの待機アニメーションそのまま（眠気は，段階3で頭が下がるだけ）．"""
     f = (SUB_BASE if leaf else MAIN_BASE)[t].copy()
     head_shift(f, 0, sl.nod)
@@ -267,7 +267,7 @@ BOOK_ROWS = [".pqpqpqpqpqp.....pqpqpqpqpqp.",   # ページの小口（上から
              "ooooooooooooooooooooooooooooo"]
 
 
-def research(t: int, leaf: bool, sl: Sleep) -> Image.Image:
+def research(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
     """調べる：布張りの本を自分へ向けて開いて読む（見えるのは表紙・裏表紙と背，上にページの小口）．
 
     本がゆっくり上下し，視線が行を追う．ページをめくるときと，あくびのときは，
@@ -322,7 +322,7 @@ def quill(px: Pixels, nx: int, ny: int) -> None:
         px[x, y] = NIB if i < 2 else QUILL_V if i >= 4 else QUILL_S
 
 
-def write(t: int, leaf: bool, sl: Sleep) -> Image.Image:
+def write(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
     """書く：座卓の和紙に，羽ペンを左から右へ大きく走らせる．
 
     行の終わりで戻り，ときどき腕を大きく回してガラスのインク壺に浸す．
@@ -394,7 +394,7 @@ def laptop(px: Pixels) -> None:
     px[27, 44] = px[32, 44] = METAL_D
 
 
-def run(t: int, leaf: bool, sl: Sleep) -> Image.Image:
+def run(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
     """実行する：前のノートパソコンを必死にカタカタ打つ．
 
     前足がふたの上へ交互に跳ね上がり（下りた前足はキーボードの上で，ふたに隠れる），
@@ -450,7 +450,7 @@ def cup(px: Pixels, x0: int, y0: int) -> None:
     px[x0 + 1, y0 + 2] = px[x0 + 11, y0 + 2] = CUP_PAL["o"]   # 口縁の下の左右
 
 
-def watch(t: int, leaf: bool, sl: Sleep) -> Image.Image:
+def watch(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
     """見守る：分身の働きを，湯呑みのお茶を飲みながら待つ．
 
     湯呑みを口まで大きく持ち上げて一口飲み，湯気がゆらゆら高く昇る．
@@ -474,14 +474,14 @@ def watch(t: int, leaf: bool, sl: Sleep) -> Image.Image:
     return f
 
 
-def call(t: int, leaf: bool, sl: Sleep) -> Image.Image:
+def call(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
     """呼ぶ：ユーザーの返事や許可を待ち，こちらを向いて，胸の前で前足を小さく振る．"""
     f, px = fox(t, leaf, sl, eyes=not blinking(t, 12, 7))
     arm(px, (40, 42), [(45, 33), (47, 32)][(t // 3) % 2])
     return f
 
 
-def rest(t: int, leaf: bool, sl: Sleep) -> Image.Image:
+def rest(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
     """眠る：働き終えて，頭を垂れて眠る．ゆっくり息をして頭が上下する．眠気は重ねない．"""
     f = WORKING[t, leaf].copy()
     head_shift(f, 0, 3 + (t // 12) % 2)
@@ -489,7 +489,7 @@ def rest(t: int, leaf: bool, sl: Sleep) -> Image.Image:
 
 
 # 役割の描き手：刻み・分身か・眠気 → 絵
-Make = Callable[[int, bool, Sleep], Image.Image]
+Make = Callable[[int, bool, Sleepiness], Image.Image]
 
 # 役割の名前（書き出すファイル名に使う）と描き手．
 # 「眠る」（rest）は眠気の段階を持たないので別に扱う．
@@ -505,7 +505,7 @@ START = 4
 
 def frames(make: Make, leaf: bool, level: int = 0) -> list[Image.Image]:
     """一つの役割の48刻みの絵（64×64，RGBA）．描く刻み START から始めて1周する．"""
-    return [make(t % N, leaf, Sleep(t % N, level))
+    return [make(t % N, leaf, Sleepiness(t % N, level))
             for t in range(START, START + N)]
 
 
