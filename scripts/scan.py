@@ -657,7 +657,7 @@ def check_distribution() -> int:
 # 公開しない語の控え——所有者の私的な固有名（勤め先・取引先・人名など）を1行に
 # 1語で持つ（`#` で始まる行は注釈）．控えを公開すればそれが漏れになるので，
 # 追跡しない場所に置く．
-PRIVATE_TERMS = REPO / ".local" / "private-terms.txt"
+PRIVATE_TERMS = REPO / ".claude" / "private-terms.txt"
 
 
 def check_private() -> int:
