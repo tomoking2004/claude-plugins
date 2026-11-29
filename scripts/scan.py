@@ -87,6 +87,11 @@ SKILL_VERBS = {
 }
 SKILL_OBJECT = re.compile(r"[a-z]+(-[a-z]+)*", re.ASCII)
 
+# 位置引数の形．スキルの読み込みは，SKILL.md の `$0`・`$1`…を呼び出しの引数へ
+# 置き換える．置き換えはファイルの全体に当たるので，コードフェンスの中も検査する．
+# awk の行全体は `$(0)` と書く．
+POSITIONAL = re.compile(r"\$\d")
+
 # 各スキルへ写した定型文の照合元．キーの語を持つ配布文書は，値を一字違わず持つ
 # （BEAUTY.md に句のある項は同書が正で，ここはその控え）．
 COPIES = {
@@ -353,10 +358,11 @@ def check_manifests() -> set[str]:
 
 
 def check_skills(plugins: set[str]) -> int:
-    """各 SKILL.md の frontmatter と素の名前が規約に従うか．
+    """各 SKILL.md の frontmatter と素の名前が規約に従い，位置引数の形が無いか．
 
     frontmatter はディレクトリと一致し，description は文で終わり，素の名前は
-    「動詞-目的語」の形で，組み込みコマンドと衝突せず一意である．
+    「動詞-目的語」の形で，組み込みコマンドと衝突せず一意である．位置引数の形
+    （POSITIONAL）は，コードフェンスの中も含めて SKILL.md のどこにも無い．
 
     走査したスキルの数を返す．
     """
@@ -381,6 +387,12 @@ def check_skills(plugins: set[str]) -> int:
         for sentence in re.findall(r"[^．]+．", plain):
             if not re.match(r"[ぁ-ん]", sentence[-2]):
                 fail(rel(path), f"description の文が体言で止まる（{sentence}）")
+        text = path.read_text(encoding="utf-8")
+        for form in sorted(set(POSITIONAL.findall(text))):
+            fail(
+                rel(path),
+                f"位置引数の形がある（{form}）——スキルの読み込みが呼び出しの引数へ置き換える",
+            )
         by_bare.setdefault(d.name, []).append(f"{plugin}:{d.name}")
 
     for bare, owners in sorted(by_bare.items()):
