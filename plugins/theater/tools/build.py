@@ -40,12 +40,18 @@ SIDE = 64               # キャンバスの一辺（ドット）
 TICK = 100              # 1刻みの長さ（ms）
 LIMIT = 131072          # パネルが受け取る SVG の上限（文字数）
 WORKING = ["think", "research", "write", "run", "watch", "call"]   # 働く役割
+ROLES = WORKING + ["rest"]                    # 全ての役割（働き終えた「眠る」を含む）
 LEVELS = range(4)       # 本体の眠気の段階
 REQUIRED = ["main-think-0", "main-think"]     # どちらかが要る（ほかの絵は，これで代えられる）
 # 絵の名前：本体は main-<役割>（眠気の段階を付けるなら main-<役割>-<段階>），分身は sub-<役割>．
-NAME = re.compile(r"(main-(?P<role>%s)(-(?P<level>[0-%d]))?|sub-(%s))"
-                  % ("|".join(WORKING + ["rest"]), LEVELS[-1],
-                     "|".join(WORKING + ["rest"])))
+NAME = re.compile(r"main-(?P<role>%s)(-(?P<level>[0-%d]))?|sub-(%s)"
+                  % ("|".join(ROLES), LEVELS[-1], "|".join(ROLES)))
+
+
+def need(ok: object, message: str) -> None:
+    """入力が決まりに合わなければ，その理由を出して止まる．"""
+    if not ok:
+        sys.exit("build.py：" + message)
 
 
 # ── 絵の元 ────────────────────────────────────────────
@@ -57,10 +63,10 @@ def ticks(path: Path) -> Frames:
     for i in range(im.n_frames):
         im.seek(i)
         duration = im.info.get("duration", 0)
-        assert duration and duration % TICK == 0, \
-            "%s：コマの長さが%dmsの倍数でない" % (path.name, TICK)
-        assert im.width == im.height and im.width % SIDE == 0, \
-            "%s：一辺が%dドットの整数倍の正方形でない" % (path.name, SIDE)
+        need(duration and duration % TICK == 0,
+             "%s：コマの長さが%dmsの倍数でない" % (path.name, TICK))
+        need(im.width == im.height and im.width % SIDE == 0,
+             "%s：一辺が%dドットの整数倍の正方形でない" % (path.name, SIDE))
         frame = im.convert("RGBA").resize((SIDE, SIDE), Image.NEAREST)
         out += [frame] * (duration // TICK)
     return out
@@ -83,11 +89,16 @@ def load(art: Path) -> tuple[dict[str, Frames], list[Variant], Image.Image]:
         variants, picture = [], None
 
     for key in wanted:
-        assert NAME.fullmatch(key), "絵の名前が決まりに合わない：%s" % key
+        need(NAME.fullmatch(key), "絵の名前が決まりに合わない：%s" % key)
+    # 段階0の絵があると，theater はそれを先に探すので，描き分けない絵はどの演者にも映らない．
+    for role in ROLES:
+        need(not {"main-%s-0" % role, "main-%s" % role} <= set(wanted),
+             "main-%s-0 と main-%s の両方がある（main-%s は映らない）"
+             % (role, role, role))
     idle = next((key for key in REQUIRED if key in wanted), None)
-    assert idle, "本体の「考える」の絵（%s）が無い" % "・".join(REQUIRED)
+    need(idle, "本体の「考える」の絵（%s）が無い" % "・".join(REQUIRED))
     lengths = {len(frames) for frames in wanted.values()}
-    assert len(lengths) == 1, "絵によって刻みの数が違う：%s" % sorted(lengths)
+    need(len(lengths) == 1, "絵によって刻みの数が違う：%s" % sorted(lengths))
     return wanted, variants, picture or wanted[idle][0]
 
 
@@ -116,7 +127,7 @@ def cells(im: Image.Image) -> Cells:
     for y in range(SIDE):
         for x in range(SIDE):
             p = im.getpixel((x, y))
-            assert p[3] in (0, 255), "半透明のドットがある"
+            need(p[3] in (0, 255), "半透明のドットがある")
             if p[3]:
                 out[x, y] = p
     return out
@@ -246,8 +257,8 @@ def encode(found: Layers, n: int) -> str:
     """
     always = tuple(range(n))
     colors = sorted({color for marks in found.values() for _, color in marks})
-    assert len(colors) <= len(LETTERS), \
-        "1枚の絵の色が%d色を超えた：%d色" % (len(LETTERS), len(colors))
+    need(len(colors) <= len(LETTERS),
+         "1枚の絵の色が%d色を超えた：%d色" % (len(LETTERS), len(colors)))
     classes = dict(zip(colors, LETTERS))
 
     css = [".%s{stroke:%s}" % (classes[color], hexa(color))
@@ -270,11 +281,21 @@ def encode(found: Layers, n: int) -> str:
     ) % (SIDE, SIDE, n * TICK / 1000, "".join(css), "".join(groups))
 
 
+def delay(tick: int) -> str:
+    """刻みの数だけずらす位相を，theater が SVG に書く形（-0.3s など）にする．"""
+    return "-%gs" % (tick * TICK / 1000)
+
+
 def svg(frames: Frames) -> str:
-    """刻みごとの絵を，1枚のアニメーション SVG にする．"""
+    """刻みごとの絵を，1枚のアニメーション SVG にする．
+
+    theater は，分身の絵の位相を `animation-delay:0s` の書き換えでずらす．最も長く
+    なるずらし方でも上限に収まることを確かめる（色の置き換えは長さを変えない）．
+    """
     n = len(frames)
     out = encode(merged(layers([cells(im) for im in frames]), n), n)
-    assert len(out) <= LIMIT, "SVG が上限を超えた：%d 文字" % len(out)
+    longest = len(out) - len("0s") + max(len(delay(t)) for t in range(n))
+    need(longest <= LIMIT, "SVG が上限を超えた：位相をずらすと %d 文字" % longest)
     return out
 
 
@@ -342,13 +363,15 @@ def sheet(
                      for _, c in fr.getcolors(1 << 16) if c[3]})
     clear = bg is None
     first = 1 if clear else 0
-    assert first + len(colors) <= 256, "%s：並べた絵%sの色が%d色を超えた：%d色" % (
-        out.name, "" if clear else "と背景", 256 - first, len(colors))
+    need(first + len(colors) <= 256, "%s：並べた絵%sの色が%d色を超えた：%d色" % (
+        out.name, "" if clear else "と背景", 256 - first, len(colors)))
     index = {c: first + i for i, c in enumerate(colors)}
     palette = [0, 0, 0] * first + [v for c in colors for v in c[:3]]
     frames = []
     for fr in shots:
-        dots = bytes(index[c] if c[3] else 0 for c in fr.getdata())
+        rgba = fr.tobytes()
+        dots = bytes(index[tuple(rgba[k:k + 4])] if rgba[k + 3] else 0
+                     for k in range(0, len(rgba), 4))
         im = Image.frombytes("P", size, dots)
         im.putpalette(palette)
         frames.append(im.resize((size[0] * scale, size[1] * scale),
@@ -381,9 +404,9 @@ def check_preview(out: Path, wanted: dict[str, Frames]) -> None:
     def order(key: str) -> tuple[int, int]:
         role = key.split("-")[1]
         level = int(NAME.fullmatch(key)["level"] or 0)
-        line = (9 if role == "rest" else 1 if key.startswith("sub-")
-                else 0 if key in awake(wanted) else 1 + level)
-        return line, (WORKING + ["rest"]).index(role)
+        line = (len(LEVELS) + 1 if role == "rest" else 1 if key.startswith("sub-")
+                else 1 + level if level else 0)
+        return line, ROLES.index(role)
 
     tiles = [wanted[key] for key in sorted(wanted, key=order)]
     sheet(out, tiles, scale=4, cols=len(WORKING), pad=3, margin=3,
@@ -391,6 +414,8 @@ def check_preview(out: Path, wanted: dict[str, Frames]) -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) not in (2, 3):
+        sys.exit(__doc__)
     character = Path(sys.argv[1]).resolve()
     wanted, variants, picture = load(character / "art")
     sprites(character / "sprites", wanted, variants)

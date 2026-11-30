@@ -21,7 +21,7 @@ theater だけを導入しても，何も映らない．キャラクターのプ
 4. `hooks/` にモジュールを置き，`hooks/hooks.json` で名指す．モジュールは，セッションの開始時に `$.theater.join` を呼ぶ．
 5. Claude Code 専用の印として，theater の `bin/theater-claude-code-only` と同じ形のファイルを `bin/<名前>-claude-code-only` に置く．プラグインの最上位に `bin/` があると，Claude はそのプラグインを追加できない．
 6. `claude plugin validate <キャラクターのディレクトリ>` で読み込みを確かめる．キャラクターを `plugins/theater` と同じ親ディレクトリ（`plugins/`）に置き，その親を `claude --plugin-dir` に渡すと，手元の版が読み込まれる．
-7. このマーケットプレイスに加えるなら，一覧（`.claude-plugin/marketplace.json`）に載せ，README を書く．`scripts/scan.py` の `CLAUDE_CODE_ONLY` に名前を足し，ツール名などの実行環境の語を使う文書があれば，そのパスを同じ scan.py の `ENV_EXEMPT` に足す．README の形と scan.py の走査は，最上位の README が定める．
+7. このマーケットプレイスに加えるなら，一覧（`.claude-plugin/marketplace.json`）に載せ，README を書く．`scripts/scan.py` の `CLAUDE_CODE_ONLY` に名前を足す．実行環境に固有の語（同じ scan.py の `ENV_WORDS` が挙げる語）を使う文書があれば，そのパスを `ENV_EXEMPT` に足し，理由をコメントに残す．README の形と scan.py の走査は，最上位の README が定める．
 
 絵の名前と決まり，持っていない絵の代え方，`dependencies` の形，モジュールの書き方と `$.theater.join` に渡す値は，[DESIGN.md](DESIGN.md) の「キャラクター」が定める．
 
