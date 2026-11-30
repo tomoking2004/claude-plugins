@@ -22,9 +22,10 @@ import * as cast from './cast'
 
 const PANE = 'theater'
 // 絵の一辺．何体並んでも同じ大きさで描く（ドットが崩れないよう，64の整数倍にする）．
-// 入力欄の上に置かれたパネル（inline）は背が低いので，1体と一言がスクロールせずに収まる
-// 大きさへ一段下げる．横に置かれたパネル（dock）では大きく描く．
-const SIZE = { dock: 256, inline: 192 }
+// 横に置かれたパネル（dock）では大きく描く．入力欄の上に置かれたパネル（inline）は背が低いので，
+// 1体と一言がスクロールせずに収まる大きさへ一段下げる．デスクトップアプリで最小化したパネルの
+// 小さな形（widget）は一目で見る場所なので，さらに一段下げる．
+const SIZE = { dock: 256, inline: 192, widget: 128 }
 // パネルに頼む高さ（文字の行数）．1体ぶんの絵と一言が，スクロールせずに収まる高さにする．
 // 頼みであって，ユーザーが自分で変えた高さがあればそちらが勝つ．
 const ROWS = 18
@@ -33,12 +34,12 @@ const TICK_MS = 100 // アニメーションの1刻みの長さ
 // パネル1枚に並べる絵（SVG の文字列）の大きさの合計の上限．VS Code は，パネルの文字を合わせて
 // 262,144字までしか描かず，超えた演者から後ろを描かない．一言などの分を残して，その手前に収める．
 const ROOM = 250_000
-/** 絵が入らず省いた演者がいるときに，パネルの下に書く断り． */
-const OMITTED = (count: number) =>
-  `ほか${count}体は，この画面が一度に描ける量を超えるので，省いている．`
 // 動かして描く絵の数の上限．VS Code が1つのプラグインの絵を同時に動かすのは6枚までで，
 // 先に動き始めた絵が枠を持ち続ける．
 const MOVING = 6
+/** 絵が入らず省いた演者がいるときに，パネルの下に書く断り． */
+const OMITTED = (count: number) =>
+  `ほか${count}体は，この画面が一度に描ける量を超えるので，省いている．`
 // 絵を動かす CSS の宣言（`tools/build.py` が書く形）．除くと，絵は刻み0の姿で止まる．
 const ANIMATION = /animation-[a-z-]+:[^;}"]*;?/g
 const UNIT_PX = 7 // 絵の下の一言で，半角1字が取る幅の目安
@@ -54,7 +55,9 @@ const ROLE_NAME: Record<Role, string> = {
 }
 const ENDED = ['completed', 'failed', 'killed']
 
-const LEAD = 'lead' // `$.store` のキー：ユーザーが最後に選んだキャラクターの名前
+// `$.store` のキー：ユーザーが最後に選んだキャラクターの名前（`chosen`）を残す．
+// 文字列は，前の版が残した名前を読めるよう変えない．
+const CHOSEN = 'lead'
 
 const state = atom({ plugin: 'theater', key: 'cast' } as const, cast.EMPTY, { shape: 'cast-1' })
 // 本体の要求が，プロンプトのキャッシュを最後に保った時刻と寿命．まだ分からなければ null．
@@ -236,8 +239,8 @@ const change = async (
   timer = ms === undefined ? undefined : $.clock.after(ms + 1, () => void change($, cast.flushed))
 }
 
-/** 本体の眠気を，いまのコンテキストの量に合わせる． */
-const drowsy = async ($: EngineInterface): Promise<(was: Cast) => Cast> => {
+/** いまのコンテキストの量から本体の眠気を測り，状態をその眠気に合わせる関数を返す． */
+const gaugeSleepiness = async ($: EngineInterface): Promise<(was: Cast) => Cast> => {
   const { context } = await $.session.usage()
   const sleepiness = cast.sleepinessOf(context.tokens)
 
@@ -266,9 +269,10 @@ const SENTENCE_END = /[。．.!?！？]$/
 // 一言を付けるのにモデルへ読ませる依頼の文の長さの上限．依頼の文をそのまま一言にするときも，ここで切る．
 const PROMPT_LIMIT = 2000
 
-// 画面が依頼の文に足す段：名前に `_` か `-` を含む，属性の無いタグで囲まれている（VS Code が足す
-// `<browser_instruction>` や `<ide_opened_file>` など）．一言には使わない．
-const INJECTED = /<([a-z]+(?:[_-][a-z]+)+)>[\s\S]*?<\/\1>/g
+// 画面が依頼の文の頭に足す段：名前に `_` か `-` を含む，属性の無いタグで囲まれている（VS Code が足す
+// `<browser_instruction>` や `<ide_opened_file>` など）．一言には使わない．頭に並ぶ段だけを除き，
+// ユーザーが依頼の中に書いた同じ形のタグは残す．
+const INJECTED = /^(?:\s*<([a-z]+(?:[_-][a-z]+)+)>[\s\S]*?<\/\1>)+/
 // 貼り付けた文を囲むタグ．中身はユーザーの文なので，タグだけを外す．
 const PASTED = /<\/?pasted_content[^>]*>/g
 
@@ -306,8 +310,8 @@ const relabel = async ($: EngineInterface, text: string): Promise<void> => {
     line !== '' && cast.widthOfText(line) <= LABEL_WIDTH && !SENTENCE_END.test(line)
   // 待つ間に次の依頼が届いていたら，古い答えは捨てる．
   if (turn === labelings) {
-    const text = isLabel ? line : prompt.slice(0, PROMPT_LIMIT)
-    await change($, was => cast.relabeled(was, cast.MAIN, text))
+    const label = isLabel ? line : prompt.slice(0, PROMPT_LIMIT)
+    await change($, was => cast.relabeled(was, cast.MAIN, label))
   }
 }
 
@@ -327,17 +331,17 @@ type Finished = { agent_id?: string; tool_name: string; tool_use_id: string }
 const settle = ($: EngineInterface, e: Finished) =>
   change($, was => cast.answered(was, e.agent_id ?? cast.MAIN, e.tool_name, e.tool_use_id))
 
-/** 本体が眠る間に，パネルの下に書く，キャッシュが切れるまでの残り．切れたら「深く眠っている．」． */
-const DOZING = (minutes: number) =>
+/** 眠りの深さの1行：キャッシュが切れるまでの残り．切れたら「深く眠っている．」． */
+const DEPTH = (minutes: number) =>
   minutes > 0 ? `深く眠るまで，あと${minutes}分．` : '深く眠っている．'
 
 let countdown: Timer | undefined
 
 /**
- * 本体が眠る間に，パネルの下に書く1行．眠っていないか，キャッシュの寿命が分からなければ undefined．
+ * 本体が眠る間に，パネルの下に書く眠りの深さの1行．眠っていないか，キャッシュの寿命が分からなければ undefined．
  * 残りの分が変わる時刻に，描き直しを仕込む．
  */
-const dozed = async ($: EngineInterface, current: Cast): Promise<string | undefined> => {
+const sleepDepth = async ($: EngineInterface, current: Cast): Promise<string | undefined> => {
   countdown?.cancel()
   countdown = undefined
   const main = current.actors.find(actor => actor.id === cast.MAIN)
@@ -351,7 +355,7 @@ const dozed = async ($: EngineInterface, current: Cast): Promise<string | undefi
   const ms = cast.untilNextMinute(kept, now)
   if (ms !== undefined) countdown = $.clock.after(ms, () => void $.ui.invalidate('ui.render'))
 
-  return DOZING(cast.minutesLeft(kept, now))
+  return DEPTH(cast.minutesLeft(kept, now))
 }
 
 /** パネルを開く．キャラクターがまだ加わっていなければ，開かない（加わったときに開く）． */
@@ -377,7 +381,7 @@ export const register: Register = on => {
   })
 
   on('session.start', async ($, e, next) => {
-    const stored = await $.store.get(LEAD)
+    const stored = await $.store.get(CHOSEN)
     chosen = typeof stored === 'string' ? stored : undefined
     // 端末では，パネルが画面の一部を取るので，頼まれたときだけ開く．
     isAuto = e.surface !== 'terminal'
@@ -398,7 +402,7 @@ export const register: Register = on => {
     if (character === undefined) return next(e)
 
     chosen = character.name
-    await $.store.set(LEAD, character.name)
+    await $.store.set(CHOSEN, character.name)
     const opened = await $.ui.open(paneOf(character))
     $.ui.invalidate('ui.render')
     // 開いても，描く画面が無いときなどは置かれない．置かれなかったら，その理由を伝える．
@@ -417,12 +421,12 @@ export const register: Register = on => {
     if (callId !== undefined) {
       if (e.tool === MESSAGING) await instruct($, e.input)
       const id = e.agentId ?? cast.MAIN
-      const sleepy = id === cast.MAIN ? await drowsy($) : (was: Cast) => was
+      const withSleepiness = id === cast.MAIN ? await gaugeSleepiness($) : (was: Cast) => was
       // プラグインが会話の途中で読み込まれたときは，動いている分身を一覧で確かめて列に加える．
       const task = cast.has(await read($, state), id) ? '' : await taskOf($, id)
       if (task !== undefined) {
         await change($, (was, now) =>
-          sleepy(cast.used(cast.joined(was, id, now, task), id, e.tool, callId, now)),
+          withSleepiness(cast.used(cast.joined(was, id, now, task), id, e.tool, callId, now)),
         )
       }
     }
@@ -484,8 +488,8 @@ export const register: Register = on => {
   })
 
   on('classic.UserPromptSubmit', async ($, e, next) => {
-    const sleepy = await drowsy($)
-    await change($, (was, now) => sleepy(cast.woken(was, now)))
+    const withSleepiness = await gaugeSleepiness($)
+    await change($, (was, now) => withSleepiness(cast.woken(was, now)))
 
     return next(e)
   })
@@ -502,8 +506,8 @@ export const register: Register = on => {
 
   on('classic.Stop', async ($, e, next) => {
     if (e.agent_id === undefined) {
-      const [sleepy, gone] = [await drowsy($), await ended($)]
-      await change($, (was, now) => sleepy(cast.swept(cast.stopped(was), gone, now)))
+      const [withSleepiness, gone] = [await gaugeSleepiness($), await ended($)]
+      await change($, (was, now) => withSleepiness(cast.swept(cast.stopped(was), gone, now)))
     }
 
     return next(e)
@@ -512,8 +516,7 @@ export const register: Register = on => {
   // 圧縮を終えたら，眠気を測り直す（量が減っていれば，減ったあとの段階へ戻る）．会話が要約に置き換わり，
   // 前の寿命は次の要求に当たらないので，忘れる．
   on('classic.PostCompact', async ($, e, next) => {
-    const sleepy = await drowsy($)
-    await change($, sleepy)
+    await change($, await gaugeSleepiness($))
     await update($, cache, () => null)
 
     return next(e)
@@ -534,7 +537,7 @@ export const register: Register = on => {
     const actors = character === undefined ? [] : cast.lined(current)
     const alt = (actor: Actor) =>
       `${actor.id === cast.MAIN ? '本体' : '分身'}：${ROLE_NAME[cast.shown(current, actor)]}`
-    const dozing = character === undefined ? undefined : await dozed($, current)
+    const depth = character === undefined ? undefined : await sleepDepth($, current)
 
     // 端末は絵（SVG）を描けないので，役割と一言を文字で並べる．
     if (e.surface === 'terminal') {
@@ -545,20 +548,21 @@ export const register: Register = on => {
           {actors.map(actor => (
             <Text>{[alt(actor), cast.brief(actor.label, TERMINAL_WIDTH)].filter(Boolean).join('　')}</Text>
           ))}
-          {dozing === undefined ? [] : <Text dimColor>{dozing}</Text>}
+          {depth === undefined ? [] : <Text dimColor>{depth}</Text>}
         </Box>
       )
     }
 
     const { Box, Svg, Text } = $.ui.resolve(e)
-    const size = e.props.placement === 'inline' ? SIZE.inline : SIZE.dock
+    // 知らない置き場は，横に置かれたパネルとして描く．
+    const size = SIZE[e.props.placement] ?? SIZE.dock
     const sources =
       character === undefined
         ? new Map<string, string>()
         : await sprites($, character, current, e.surface === 'vscode')
 
     // 絵と一言は，組で出す．絵が入らない演者は，一言ごと省く．
-    const shown = actors.flatMap(actor => {
+    const drawn = actors.flatMap(actor => {
       const source = sources.get(actor.id)
 
       return source === undefined ? [] : [{ actor, source }]
@@ -567,7 +571,7 @@ export const register: Register = on => {
     // 1段に並ぶ数は決めず，パネルの幅に入るだけ並べて折り返す．各段は中央に寄せる．
     const row = (
       <Box flexDirection="row" flexWrap="wrap" justifyContent="center">
-        {shown.map(({ actor, source }) => (
+        {drawn.map(({ actor, source }) => (
           <Box flexDirection="column" alignItems="center" flexShrink={0}>
             <Svg source={source} alt={alt(actor)} width={size} height={size} />
             <Text dimColor>{cast.brief(actor.label, size / UNIT_PX)}</Text>
@@ -577,8 +581,8 @@ export const register: Register = on => {
     )
     // パネルの下の行：省いた演者の断り（絵の列の説明なので列の側に置く），眠りの深さ，の順．
     const notes = [
-      ...(shown.length === actors.length ? [] : [OMITTED(actors.length - shown.length)]),
-      ...(dozing === undefined ? [] : [dozing]),
+      ...(drawn.length === actors.length ? [] : [OMITTED(actors.length - drawn.length)]),
+      ...(depth === undefined ? [] : [depth]),
     ]
     if (notes.length === 0) return row
 

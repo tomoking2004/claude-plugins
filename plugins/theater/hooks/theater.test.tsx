@@ -18,12 +18,14 @@ const PANE = {
   },
 } as const
 
-// キャラクターのプラグイン．セッションの開始時に，自分を theater に加える．
+// キャラクターのプラグイン．セッションの開始時に，自分を theater に加える．プラグインは検査の外の変数を
+// 読めないので，名前を1つずつ書く．FOX と KIT は，受け取った `isLead` を `<name>.isLead` に残す．
 const FOX: Plugin = {
   name: 'fox',
   register(on) {
     on('session.start', async ($, e, next) => {
-      await $.theater.join({ name: 'fox', title: 'キツネ', root: '/fox' })
+      const { isLead } = await $.theater.join({ name: 'fox', title: 'キツネ', root: '/fox' })
+      await $.store.set('fox.isLead', isLead)
 
       return next(e)
     })
@@ -34,7 +36,8 @@ const KIT: Plugin = {
   name: 'kit',
   register(on) {
     on('session.start', async ($, e, next) => {
-      await $.theater.join({ name: 'kit', title: 'キット', root: '/kit' })
+      const { isLead } = await $.theater.join({ name: 'kit', title: 'キット', root: '/kit' })
+      await $.store.set('kit.isLead', isLead)
 
       return next(e)
     })
@@ -89,7 +92,10 @@ const SPRITE = (name: string) =>
 /** 絵の名前（`SPRITE` が `<title>` に書いたパスの，拡張子を除く末尾）． */
 const nameOf = (source: string) => source.match(/([a-z0-9-]+)\.svg<\/title>/)?.[1]
 
-/** エンジンの代わり：プラグインが呼ぶ時計・コマンドの登録・パネル・保存した値・ファイル・コンテキストの量・エージェントの一覧・小さなモデルに答える． */
+/**
+ * エンジンの代わり：プラグインが呼ぶ時計・コマンドの登録・パネル・保存した値・ファイル・コンテキストの量・
+ * エージェントの一覧・小さなモデルに答える．`callIds` は，ツールの呼び出しの id を呼ばれた順に控える．
+ */
 const world = (on: On, usage = { tokens: 10_000 }) => {
   const clock = mock.clock(on, { now: 100_000 })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
@@ -110,7 +116,13 @@ const world = (on: On, usage = { tokens: 10_000 }) => {
     return { value: undefined }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('tool.call', () => ({ result: {} }))
+  on('session.attach', (_, e) => ({ clientId: e.clientId }))
+  const callIds: string[] = []
+  on('tool.call', (_, e) => {
+    callIds.push(e.tool_use_id)
+
+    return { result: {} }
+  })
   const agents: AgentInfo[] = []
   on('agent.list', () => ({ value: agents }))
   // `calls` は一言を頼まれた回数，`prompt` は最後に読まされた依頼の文．
@@ -132,6 +144,8 @@ const world = (on: On, usage = { tokens: 10_000 }) => {
   on('classic.Stop', () => ({}))
   on('classic.PermissionRequest', () => ({}))
   on('classic.PostToolUse', () => ({}))
+  on('classic.PostToolUseFailure', () => ({}))
+  on('classic.PermissionDenied', () => ({}))
   on('classic.PostCompact', () => ({}))
   on('classic.SessionStart', () => ({}))
   // 本体と分身の要求．`step.usage` を，次の要求の使用量として返す（検査が書き換える）．
@@ -166,7 +180,7 @@ const world = (on: On, usage = { tokens: 10_000 }) => {
     }
   })
 
-  return { clock, usage, agents, labels, pane, step }
+  return { clock, usage, agents, labels, pane, step, callIds, stored }
 }
 
 /** 要求1件の使用量．`written` は寿命ごとにキャッシュへ書いた量，`read` は読んだ量． */
@@ -366,6 +380,25 @@ test('返答を終えた本体は，働いている分身がいれば見守り�
   expect((await actors($)).map(actor => actor.alt)).toEqual(['本体：考える'])
 })
 
+test('終了の出来事が来ない分身も，一覧で終えたと記されるか10分動かなければ，返答の終わりに眠る', ONE, async ($, on) => {
+  const { agents, clock } = world(on)
+  await start($)
+  await $.classic.SubagentStart({ agent_id: 'a1', agent_type: 'Explore' })
+  await $.classic.SubagentStart({ agent_id: 'a2', agent_type: 'Explore' })
+  // 一覧のうち，この検査でプラグインが読むのは id と status だけである．
+  agents.push({ id: 'a1', status: 'completed' } as AgentInfo)
+  await rest($)
+  expect((await actors($)).map(actor => actor.alt)).toEqual(['本体：見守る', '分身：眠る', '分身：考える'])
+
+  await clock.advance(10 * 60_000 - 1)
+  await rest($)
+  expect((await actors($))[2]?.alt).toBe('分身：考える')
+
+  await clock.advance(1)
+  await rest($)
+  expect((await actors($)).map(actor => actor.alt)).toEqual(['本体：眠る', '分身：眠る', '分身：眠る'])
+})
+
 test('モデルが答えなければ，依頼の文をそのまま一言にする', ONE, async ($, on) => {
   const { clock, labels } = world(on)
   labels.isAnswered = false
@@ -424,12 +457,17 @@ test('画面が依頼の文に足した段は，一言に使わない', ONE, asy
   await clock.settle()
   expect(labels.calls).toBe(calls)
   expect(await captions($)).toEqual(['節を足して'])
+
+  // 依頼の頭でなく，ユーザーが依頼の中に書いたタグは残す．
+  await say($, '表を足して <my-tag>例</my-tag>')
+  await clock.settle()
+  expect(await captions($)).toEqual(['表を足して <my-tag>例</my-tag>'])
 })
 
-test('絵は演者の数によらず同じ大きさで，入力欄の上のパネルでは一段小さい', ONE, async ($, on) => {
+test('絵は演者の数によらず同じ大きさで，入力欄の上のパネルでは一段，最小化した小さな形では二段小さい', ONE, async ($, on) => {
   world(on)
   await start($)
-  const widths = async (placement: 'dock' | 'inline') => {
+  const widths = async (placement: 'dock' | 'inline' | 'widget') => {
     const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, placement }, surface: 'vscode' })
     const drawn = await ui.findAll({ type: 'Svg' })
     await ui.unmount()
@@ -438,6 +476,9 @@ test('絵は演者の数によらず同じ大きさで，入力欄の上のパ�
   }
   expect(await widths('dock')).toEqual([256])
   expect(await widths('inline')).toEqual([192])
+  expect(await widths('widget')).toEqual([128])
+  // 知らない置き場は，横に置かれたパネルとして描く．
+  expect(await widths('popup' as never)).toEqual([256])
 
   await $.classic.SubagentStart({ agent_id: 'a1', agent_type: 'Explore' })
   expect(await widths('dock')).toEqual([256, 256])
@@ -472,6 +513,53 @@ test('許可待ちの間は呼び，ツールが終わると元の役割へ戻�
     tool_use_id: 't1',
   })
   expect((await actors($))[0]?.alt).toBe('本体：実行する')
+})
+
+test('質問を出した演者は，すぐに呼び，その呼び出しが終わると呼ぶのをやめる', ONE, async ($, on) => {
+  const { callIds } = world(on)
+  await start($)
+  await $.tool.call({ tool: 'Read', file_path: '/a' })
+  // 役割を替えてすぐでも，「呼ぶ」は2秒を待たずに出す．
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [] })
+  expect((await actors($))[0]?.alt).toBe('本体：呼ぶ')
+
+  // 別の呼び出しが終わっても，呼び続ける．
+  await $.classic.PostToolUse({ tool_name: 'Read', tool_input: {}, tool_response: {}, tool_use_id: callIds[0]! })
+  expect((await actors($))[0]?.alt).toBe('本体：呼ぶ')
+
+  await $.classic.PostToolUse({
+    tool_name: 'AskUserQuestion',
+    tool_input: {},
+    tool_response: {},
+    tool_use_id: callIds[1]!,
+  })
+  expect((await actors($))[0]?.alt).toBe('本体：調べる')
+})
+
+test('許可待ちは，ツールが失敗しても，断られても解ける', ONE, async ($, on) => {
+  world(on)
+  await start($)
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} })
+  await $.classic.PostToolUseFailure({ tool_name: 'Bash', tool_input: {}, tool_use_id: 't1', error: 'failed' })
+  expect((await actors($))[0]?.alt).toBe('本体：考える')
+
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} })
+  await $.classic.PermissionDenied({ tool_name: 'Bash', tool_input: {}, tool_use_id: 't2', reason: 'denied' })
+  expect((await actors($))[0]?.alt).toBe('本体：考える')
+})
+
+test('仕事を終えた分身は，遅れて届いた許可待ちでは呼ばない', ONE, async ($, on) => {
+  world(on)
+  await start($)
+  await $.classic.SubagentStart({ agent_id: 'a1', agent_type: 'Explore' })
+  await $.classic.SubagentStop({
+    agent_id: 'a1',
+    agent_type: 'Explore',
+    agent_transcript_path: '/t',
+    stop_hook_active: false,
+  })
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {}, agent_id: 'a1' })
+  expect((await actors($)).map(actor => actor.alt)).toEqual(['本体：考える', '分身：眠る'])
 })
 
 test('許可待ちの呼び出しが並ぶと，片方が終わっても演者は呼び続ける', ONE, async ($, on) => {
@@ -549,10 +637,23 @@ test('キャラクターが加わると，その題でパネルを開く', ONE, 
   expect((await actors($)).map(actor => actor.alt)).toEqual(['本体：考える'])
 })
 
-test('映すのは最初に加わったキャラクターで，コマンドで選ぶと替わり，次のセッションにも残る', TWO, async ($, on) => {
+test('端末で始めたセッションでは，端末でない画面がつながったときにパネルを開く', ONE, async ($, on) => {
   const { pane } = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.session.attach({ surface: 'terminal', clientId: 'terminal:default' })
+  expect(pane.titles).toEqual([])
+
+  await $.session.attach({ surface: 'vscode', clientId: 'vscode:default' })
+  expect(pane.titles).toEqual(['キツネ'])
+})
+
+test('映すのは最初に加わったキャラクターで，コマンドで選ぶと替わり，次のセッションにも残る', TWO, async ($, on) => {
+  const { pane, stored } = world(on)
+  const leads = () => [stored.get('fox.isLead'), stored.get('kit.isLead')]
   await start($)
   expect((await actors($))[0]?.source).toContain('fox/sprites/main-think-0.svg')
+  // 加わったキャラクターは，映すキャラクターかを受け取る．
+  expect(leads()).toEqual([true, false])
 
   expect(await open($, 'kit')).toBe('キットのパネルを開いた．')
   expect(pane.titles.at(-1)).toBe('キット')
@@ -561,6 +662,7 @@ test('映すのは最初に加わったキャラクターで，コマンドで�
   // 次のセッションでも，選んだキャラクターを映す．
   await start($)
   expect(pane.titles.at(-1)).toBe('キット')
+  expect(leads()).toEqual([false, true])
   expect((await actors($))[0]?.source).toContain('kit/sprites/main-think.svg')
 })
 
@@ -611,8 +713,22 @@ test('並べる絵が大きすぎるときは，先の演者から入るだけ�
   expect(await names()).toEqual(['main-write', 'sub-write', 'main-think'])
 })
 
+test('小さい絵なら多く並び，それでも上限を超える演者は省く', HEAVY, async ($, on) => {
+  world(on)
+  await start($)
+  for (const id of ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']) {
+    await $.classic.SubagentStart({ agent_id: id, agent_type: 'Explore' })
+  }
+
+  // 「考える」の絵は6枚まで入る．7体目は省く．
+  expect((await actors($)).map(actor => nameOf(actor.source))).toEqual(Array(6).fill('main-think'))
+  expect((await captions($)).at(-1)).toBe('ほか1体は，この画面が一度に描ける量を超えるので，省いている．')
+})
+
 test('絵の大きさの合計を，上限に収める', () => {
   expect(cast.fitted([100, 100, 100], 250)).toEqual([true, true, false])
+  // 残りにちょうど入る絵は出す．
+  expect(cast.fitted([100, 150, 1], 250)).toEqual([true, true, false])
   // 入らない絵の後の演者でも，入る絵は出す．
   expect(cast.fitted([100, 100, 100, 40], 250)).toEqual([true, true, false, true])
   // 絵の無い演者は，出さない．
@@ -774,6 +890,7 @@ test('省いた演者の断りと眠りの深さの行が両方あれば，断�
 
 test('キャッシュに書いた要求は，その書き込みの寿命（5分か1時間．両方なら短い方）を持つ', () => {
   const at = 1_000
+  expect(cast.cached(null, spent({ '5m': 50 }), at)).toEqual({ at, lifetime: 5 * 60_000 })
   expect(cast.cached(null, spent({ '1h': 50 }), at)).toEqual({ at, lifetime: 60 * 60_000 })
   expect(cast.cached(null, spent({ '5m': 50, '1h': 50 }), at)).toEqual({ at, lifetime: 5 * 60_000 })
 })
@@ -792,7 +909,7 @@ test('読みも書きもしない要求と，使用量が届かない要求は�
   expect(cast.cached(was, null, 1_000)).toBe(was)
 })
 
-test('書き込みの寿命を伝えない接続先では，寿命が分からない', () => {
+test('使用量がキャッシュの寿命を伝えない接続先では，寿命が分からない', () => {
   const { ephemeral_5m_input_tokens: _5m, ephemeral_1h_input_tokens: _1h, ...unnamed } = spent({ '5m': 100 })
   expect(cast.cached(null, unnamed, 1_000)).toBe(null)
 })
@@ -838,9 +955,9 @@ test('端末では，役割を文字で並べる', ONE, async ($, on) => {
   await ui.unmount()
 })
 
-test('絵の下の一言は，幅に収まらなければ切る（全角は2字ぶん）', () => {
+test('絵の下の一言は，切った印まで含めて幅に収まるよう切る（全角と「…」は2字ぶん）', () => {
   expect(cast.brief('abcdef', 6)).toBe('abcdef')
-  expect(cast.brief('abcdefg', 6)).toBe('abcde…')
+  expect(cast.brief('abcdefg', 6)).toBe('abcd…')
   expect(cast.brief('設計文書と実装の照合', 10)).toBe('設計文書…')
 })
 

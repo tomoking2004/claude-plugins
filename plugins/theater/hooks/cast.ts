@@ -93,9 +93,11 @@ export const untilFlush = (cast: Cast, now: number): number | undefined => {
   return left.length === 0 ? undefined : Math.min(...left)
 }
 
-/** ツールの許可を待ち始めた． */
+/** ツールの許可を待ち始めた．仕事を終えた分身には印を付けない． */
 export const asked = (cast: Cast, id: string, tool: string): Cast =>
-  altered(cast, id, actor => ({ ...actor, asks: [...actor.asks, PERMIT + tool] }))
+  altered(cast, id, actor =>
+    actor.isDone ? actor : { ...actor, asks: [...actor.asks, PERMIT + tool] },
+  )
 
 /** ツールが終わった：その呼び出しの質問の印と，同じツールの許可待ちの印を1つ外す． */
 export const answered = (cast: Cast, id: string, tool: string, callId: string): Cast =>
@@ -159,14 +161,14 @@ export const swept = (cast: Cast, ended: readonly string[], now: number): Cast =
 })
 
 /**
- * 画面に出す役割．「呼ぶ」が最優先．終えた分身は眠り，止まった本体は，働く分身がいれば
+ * 画面に出す役割．終えた分身は眠り，ほかは「呼ぶ」が最優先．止まった本体は，働く分身がいれば
  * 見守り，いなければ眠る．
  */
 export const shown = (cast: Cast, actor: Actor): Role =>
-  actor.asks.length > 0
-    ? 'call'
-    : actor.isDone
-      ? 'rest'
+  actor.isDone
+    ? 'rest'
+    : actor.asks.length > 0
+      ? 'call'
       : actor.id === MAIN && actor.isIdle
         ? cast.actors.some(other => other.id !== MAIN && !other.isDone)
           ? 'watch'
@@ -217,23 +219,25 @@ const widthOf = (ch: string): number => (ch.charCodeAt(0) > 0xff ? 2 : 1)
 export const widthOfText = (text: string): number =>
   [...text].reduce((sum, ch) => sum + widthOf(ch), 0)
 
-/** 絵の下に書く一言を1行に詰め，幅（`widthOfText` の数え方）に収まらなければ切る．切った印の「…」は幅1と数える． */
+const ELLIPSIS = '…' // 一言を切った印
+
+/** 絵の下に書く一言を1行に詰め，幅（`widthOfText` の数え方）に収まらなければ，切った印まで含めて収まるよう切る． */
 export const brief = (label: string, width: number): string => {
   const line = label.split(/\s+/).join(' ').trim()
   if (widthOfText(line) <= width) return line
 
-  let spent = 1 // 末尾の「…」の分
+  let spent = widthOfText(ELLIPSIS)
   const kept = [...line].filter(ch => (spent += widthOf(ch)) <= width)
 
-  return `${kept.join('')}…`
+  return `${kept.join('')}${ELLIPSIS}`
 }
 
 // 眠気の段階が上がるコンテキストのトークン数．決め方は，DESIGN.md の「本体の眠気」が定める．
-const DROWSY = [100_000, 150_000, 200_000]
+const SLEEPINESS_EDGES = [100_000, 150_000, 200_000]
 
 /** コンテキストのトークン数から，本体の眠気の段階を決める． */
 export const sleepinessOf = (tokens: number | undefined): number =>
-  tokens === undefined ? 0 : DROWSY.filter(edge => tokens >= edge).length
+  tokens === undefined ? 0 : SLEEPINESS_EDGES.filter(edge => tokens >= edge).length
 
 const MINUTE_MS = 60_000
 // キャッシュに書いた分が保たれる長さ．使用量は，書いた量をこの2つの寿命ごとに分けて伝える．
