@@ -7,15 +7,16 @@
 // 引き継ぎ文は書かない（もう一度走らせれば書く）．
 // 自動の要約には触れず，最後の網として残す．
 // 出来事のフックは眺めるだけで，結果には手を付けない（`next(e)` の答えをそのまま返す）．
+// 自分の答えを返すのは，`/baton` のコマンドと，帯の描画だけである．
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, ModelForkResult, Register } from 'claude-code'
 
 import type { Band, Cue, Handoff, Kept, Offers } from '../types'
 
 const COMMAND = 'baton'
 // 勧め始めるコンテキストの量．窓に対する割合でなくトークン数で決める——Claude の精度は量につれて落ち，
-// 100万の窓で割合を取ると，勧めるのが遅すぎる．fox の眠気の段階2も，この量に合わせてある．
+// 100万の窓で割合を取ると，勧めるのが遅すぎる．theater の眠気の段階2も，この量に合わせてある．
 const THRESHOLD = 150_000
 // 新しいセッションの入力欄はすぐには用意されないので，入るまで間を置いて試し直す．
 const FILL_TRIES = 10
@@ -39,8 +40,9 @@ const band = atom({ plugin: 'baton', key: 'band' } as const, null as Band | null
 // `/baton` が答えを出すまでの間，帯に出す知らせ．答えが出たら下ろす——トーストは途中で消せない．
 const isRunning = atom({ plugin: 'baton', key: 'isRunning' } as const, false)
 const RUNNING = `/${COMMAND} が会話を読んでいる．`
-// `$.state` は窓を開き直すと消える．再開したセッションで勧め直さないよう，勧めの跡と帯を
-// セッションごとに `$.store` にも残し，新しいものから数えて残す数を限る．
+// `$.state` は窓を開き直すと消え，同じ窓で別のセッションを再開（`/resume`）しても前のセッションのまま残る．
+// 再開したセッションで勧め直さず，前のセッションの帯も出さないよう，勧めの跡と帯をセッションごとに
+// `$.store` にも残し，新しいものから数えて残す数を限る．
 const KEPT = 'kept'
 const KEPT_MAX = 20
 
@@ -101,13 +103,12 @@ const change = async (
   await $.store.set(KEPT, Object.fromEntries(newest))
 }
 
-/** 窓を開き直して再開したセッションに，残した勧めの跡と帯を戻す． */
+/** 再開したセッションに，残した勧めの跡と帯を戻す．残していなければ，まだ何も勧めていない形にする． */
 const restore = async ($: EngineInterface): Promise<void> => {
   const kept = ((await $.store.get(KEPT)) as Kept | undefined)?.[await $.session.id()]
-  if (kept === undefined) return
 
-  await update($, offers, () => kept.offers)
-  await update($, band, () => kept.band)
+  await update($, offers, () => kept?.offers ?? NONE)
+  await update($, band, () => kept?.band ?? null)
 }
 
 /** いま勧めるきっかけ．勧めないなら undefined． */
@@ -132,11 +133,14 @@ const offer = async ($: EngineInterface): Promise<void> => {
 
 // ── 引き継ぎ文を書く ─────────────────────────────────
 
-/** この会話で書き換えたファイルのパス．後に書き換えたものほど後ろに置く． */
+/**
+ * この会話で書き換えたファイルのパス．後に書き換えたものほど後ろに置く．
+ * 失敗した呼び出しはファイルを変えないので除く．
+ */
 const edited = async ($: EngineInterface): Promise<string[]> => {
   const paths = (await $.session.messages()).flatMap(message =>
     message.toolUses.flatMap(use => {
-      const key = EDITORS[use.tool]
+      const key = use.isError === true ? undefined : EDITORS[use.tool]
       const path = key === undefined ? undefined : use.input[key]
 
       return typeof path === 'string' ? [path] : []
@@ -146,12 +150,27 @@ const edited = async ($: EngineInterface): Promise<string[]> => {
   return [...new Set(paths.reverse())].reverse()
 }
 
+/** 分岐が答えなかった理由を，`/baton` の出力に埋める言葉にする． */
+const reasonOf = (reply: Exclude<ModelForkResult, { isAnswered: true }>): string => {
+  switch (reply.reason) {
+    case 'nothing-to-fork':
+      return '分岐の元になる会話がまだ無い（/clear の直後は，返答を1回終えるまで）'
+    case 'api-error':
+      return reply.status === null ? 'API から応答が届かなかった' : `API が誤りを返した（HTTP ${reply.status}）`
+    case 'empty-reply':
+      return '分岐の答えに文が無かった'
+    case 'aborted':
+      return '途中で止められた'
+  }
+}
+
 /** 引き継ぎ文を置く `$.store` のキー．プロジェクトごとに1つ． */
 const keyOf = async ($: EngineInterface): Promise<string> => `handoff:${await $.session.root()}`
 
 /**
  * 直前の `/baton` が，書かずに済ませることを勧めたか．勧めたすぐあとにもう一度求められたら，見立てを
- * 飛ばして書く．人が別の文を送るか `/clear` を走らせたら下ろし，次の `/baton` はまた見立てる．
+ * 飛ばして書く．人が別の文を送るか，`/clear` か同じ窓の `/resume` を走らせたら下ろし，次の `/baton` は
+ * また見立てる．
  */
 let isUnwritten = false
 
@@ -168,12 +187,9 @@ const write = async ($: EngineInterface): Promise<{ text: string }> => {
   const isInsisted = isUnwritten
   const reply = await $.model.fork({ prompt: writing(isInsisted) + facts })
   if (!reply.isAnswered) {
-    const why =
-      reply.reason === 'nothing-to-fork'
-        ? '分岐の元になる会話がまだ無い（/clear の直後は，返答を1回終えるまで）'
-        : reply.reason
-
-    return { text: `引き継ぎ文を書けなかった（${why}）．前に書いた引き継ぎ文があれば，そのまま残っている．` }
+    return {
+      text: `引き継ぎ文を書けなかった（${reasonOf(reply)}）．前に書いた引き継ぎ文があれば，そのまま残っている．`,
+    }
   }
 
   const answer = reply.text.trim()
@@ -181,14 +197,19 @@ const write = async ($: EngineInterface): Promise<{ text: string }> => {
   const verdict = isInsisted ? undefined : Object.keys(UNWRITTEN).find(word => head.startsWith(word))
   isUnwritten = verdict !== undefined
   if (verdict !== undefined) {
-    return { text: `${answer}\n\n——\n引き継ぎ文は書かなかった．${UNWRITTEN[verdict]}` }
+    // 前に書いた引き継ぎ文は，この会話の続きでないので，次のセッションの入力欄に入らないよう消す．
+    await $.store.delete(await keyOf($))
+
+    return {
+      text: `${answer}\n\n——\n引き継ぎ文は書かなかった（前に書いた引き継ぎ文があれば消した）．${UNWRITTEN[verdict]}`,
+    }
   }
 
   // 見立ての行は人への勧めで，引き継ぎ文には入れない．行か本文が無ければ，答えの全体を引き継ぎ文とする．
   const body = rest.join('\n').trim()
   const advice = head.startsWith(MOVE) && body !== '' ? head.slice(MOVE.length).trim() : undefined
   const text = advice === undefined ? answer : body
-  const handoff: Handoff = { text, from: await $.session.id(), at: await $.clock.now() }
+  const handoff: Handoff = { text, from: await $.session.id() }
   await $.store.set(await keyOf($), handoff)
   const copied = await $.ui.copy({ text })
 
@@ -200,7 +221,7 @@ const write = async ($: EngineInterface): Promise<{ text: string }> => {
       ...(advice === undefined
         ? []
         : [
-            `次のセッションへの勧め：${advice}（モデルは /model，エフォートは /effort で切り替える．/model で替えたモデルは，以後のセッションの既定にもなる）`,
+            `次のセッションへの勧め：${advice}（モデルは /model，エフォートは /effort で切り替える．/model で替えたモデルと，/effort で替えたエフォート（max を除く）は，以後のセッションの既定にもなる）`,
           ]),
       copied.isCopied ? 'クリップボードに写した．' : 'クリップボードには写せなかった．',
       'このプロジェクトで新しいセッションを開くと，入力欄に入る（送るまでは下書きのまま）．',
@@ -212,7 +233,11 @@ const write = async ($: EngineInterface): Promise<{ text: string }> => {
 
 /** 入力欄に入れたセッションで，人が最初の文を送ったら消す引き継ぎ文のキー． */
 let filled: string | undefined
-/** 入れるはずの引き継ぎ文を，まだ入れられていないか．試し直すかと，画面がつながったときに入れるかを決める． */
+/**
+ * 入れるはずの引き継ぎ文を，まだ入れられていないか．新しいセッションが始まると立て，入ったとき，入れる
+ * ものが無いとき，人が文を送ったとき，別のセッションを再開したときに下ろす．試し直すかと，画面が
+ * つながったときに入れるかを決める．
+ */
 let isAwaiting = false
 
 /**
@@ -224,17 +249,30 @@ let isAwaiting = false
 const fill = async ($: EngineInterface, tries = FILL_TRIES): Promise<void> => {
   const key = await keyOf($)
   const handoff = (await $.store.get(key)) as Handoff | undefined
-  if (handoff === undefined || handoff.from === (await $.session.id())) return
+  if (handoff === undefined || handoff.from === (await $.session.id())) {
+    isAwaiting = false
 
-  // 入力欄にもう引き継ぎ文があれば，入ったものとする——答えが無いまま届いていた（`unanswered`）か，
-  // 画面が前の下書きを引き継いだかである．
+    return
+  }
+
+  // 入力欄にもう引き継ぎ文があれば，入ったものとする——入れる頼みが答えの無いまま届いていた
+  // （拒否の値 `unanswered`）か，画面が前の下書きを引き継いだかである．
   const { text: draft } = await $.prompt.read()
+  // 読む間に人が文を送ったら，もう入れない．
+  if (!isAwaiting) return
   const { isFilled, refusal } =
     draft === handoff.text
       ? { isFilled: true, refusal: undefined }
       : draft === ''
         ? await $.prompt.fill({ text: handoff.text })
         : { isFilled: false, refusal: undefined }
+  if (!isAwaiting) {
+    // 入れる間に人が文を送った．入ったなら，送った文が引き継ぎ文でも，送った後に入った下書きでも，
+    // 次の新しいセッションには入れない——送ったときにはまだ入れた印（`filled`）が無く，store から除けていない．
+    if (isFilled) await $.store.delete(key)
+
+    return
+  }
   isAwaiting = !isFilled
   if (isFilled) filled = key
   else if (refusal !== 'no_composer' && tries > 1) {
@@ -263,7 +301,18 @@ export const register: Register = on => {
       isUnwritten = false
       await change($, { offers: () => NONE, band: () => null })
     }
-    if (e.source === 'startup' || e.source === 'clear') await fill($)
+    // 同じ窓で別のセッションを再開したら，勧めの跡と帯をそのセッションのものに替え，前のセッションで
+    // もう一度求めたことと，まだ入れていない引き継ぎ文は下ろす——再開したセッションには入れない．
+    // VS Code では，この出来事は一覧から選んだときでなく，最初の文を送ったときに届く．
+    if (e.source === 'resume') {
+      isUnwritten = false
+      isAwaiting = false
+      await restore($)
+    }
+    if (e.source === 'startup' || e.source === 'clear') {
+      isAwaiting = true
+      await fill($)
+    }
 
     return next(e)
   })
@@ -320,7 +369,7 @@ export const register: Register = on => {
     }
   })
 
-  // 調査が帯を使っている間は譲る．
+  // 調査（`hasSurvey`）が帯を使っている間は譲る．
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
 

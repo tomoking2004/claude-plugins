@@ -16,7 +16,7 @@ export type Band = {
   tokens: number
 }
 
-/** `$.store` に，セッションごとに残す勧めの跡と帯．窓を開き直して再開したセッションに戻す． */
+/** `$.store` に，セッションごとに残す勧めの跡と帯．再開したセッション（窓を開き直しても，同じ窓の `/resume` でも）に戻す． */
 export type Kept = Record<
   string,
   {
@@ -32,8 +32,6 @@ export type Handoff = {
   text: string
   /** 書いたセッションの id．そのセッション自身の入力欄には入れない． */
   from: string
-  /** 書いた時刻（`$.clock.now()` のミリ秒）． */
-  at: number
 }
 
 declare module 'claude-code' {
