@@ -1,0 +1,3 @@
+#!/bin/sh
+# プラグインの最上位に bin/ があると，Claude はそのプラグインを追加できない．blueprint は構想を ledger の記録に置き，ledger が Claude Code 専用なので，このファイルで Claude Code 専用にする．
+echo "blueprint は Claude Code 専用である．"

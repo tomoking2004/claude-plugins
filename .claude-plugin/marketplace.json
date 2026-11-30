@@ -6,7 +6,7 @@
     "name": "tomoking2004"
   },
   "plugins": [
-    { "name": "groundwork", "source": "./plugins/groundwork" },
+    { "name": "blueprint", "source": "./plugins/blueprint" },
     { "name": "refine", "source": "./plugins/refine" },
     { "name": "capstone", "source": "./plugins/capstone" },
     { "name": "assignment", "source": "./plugins/assignment" },

@@ -82,7 +82,7 @@ BUILTIN_COMMANDS = {
 # （README の「構成」）——名詞だけの名前は，素の名前では役目が分からない．
 SKILL_VERBS = {
     "check", "clean", "commit", "complete", "discuss", "distill",
-    "divide", "heal", "refine", "release", "run", "survey", "tidy", "update",
+    "divide", "draft", "heal", "refine", "release", "run", "tidy", "update",
     "verify", "write",
 }
 SKILL_OBJECT = re.compile(r"[a-z]+(-[a-z]+)*", re.ASCII)
@@ -154,6 +154,7 @@ COPIES = {
     "検査役のゼロは": "検査役のゼロは，確定を差し止める指摘（止める指摘）のゼロを指す",
     "まず [BEAUTY": "まず [BEAUTY.md](../../BEAUTY.md) を読み，美の6条と走査の規律に従う．",
     "まず [LEDGER": "まず [LEDGER.md](../../LEDGER.md) を読む．",
+    "まず [BLUEPRINT": "まず [BLUEPRINT.md](../../BLUEPRINT.md) を読む．",
     "列挙で固定しない": "対応を列挙で固定しない（媒体スキルの増減に自動で追従させる）．",
     "大幅に・劇的に等": "測っていない程度の語（大幅に・劇的に等）を使わない",
     "欠ける語": (
@@ -195,27 +196,12 @@ COPIES = {
         "見える．通さなかった走査があれば，その旨と理由も書く．"
     ),
     "両者を満たせば足り": "**両者を満たせば足り，実行時に他所を参照しない**．",
-    "会話に添えられた全文": (
-        "`.claude/context.md` を読む（ファイルを残せない環境では，"
-        "会話に添えられた全文を読む）．"
-    ),
-    "/groundwork:survey-context を先に": (
-        "読むものが無ければ「/groundwork:survey-context を先に実行するか，"
-        "文脈の全文を添えてください」と伝え，中断する．"
-    ),
     "機械の走査がゼロ": (
         "目的を定める文書は意図に数えず渡す．"
         "検査役の担当から，機械の走査がゼロを返した項目を除く．"
         "検査役が製品・ツールの公式文書と照合するのは，"
         "それを語る文が変わったときと全文の読みだけとする．"
     ),
-    "確定した全文を渡し": (
-        "ファイルを残せない環境では，確定した全文を渡し，"
-        "次の会話に添えるよう伝える．"
-    ),
-    "未確定は未確定": "未確定は未確定と書き，手順2に戻って問う．",
-    "前提の位置": "未確定の事実を前提の位置（設計・整合条件）に置いていないか",
-    "意味づけを混ぜ": "発言を約束・合意へ格上げするなど，記録者の意味づけを混ぜていないか．",
     "確かめ方を書けない規則": (
         "足す規則には，第三者が判定できる確かめ方（数える・検索する・並べる）を添え，"
         "その範囲を規則の範囲に一致させる．確かめ方を書けない規則は入れない．"
@@ -237,7 +223,7 @@ COPIES = {
 # これより短い一致は，語句の偶然の一致と見分けがつかない．
 COPY_MIN = 30
 # 写しの件数の控え．キーの語ごと書き換えた写しは照合を逃れ，件数の減りにだけ現れる．
-COPY_TOTAL = 160
+COPY_TOTAL = 150
 
 DATE = re.compile(r"(?<!\d)20\d{2}[-/年]\d{1,2}")
 # 環境語を許す配布文書．ops は環境の操作そのものを担い，commit-changes・
@@ -260,7 +246,9 @@ ENV_WORDS = re.compile(
     r"|サブエージェント|ハーネス"
 )
 # Claude Code 専用のプラグイン．プラグインの最上位の bin/ が Claude への追加を止める．
-CLAUDE_CODE_ONLY = {"baton", "capstone", "crew", "fox", "ledger", "ops", "theater"}
+CLAUDE_CODE_ONLY = {
+    "baton", "blueprint", "capstone", "crew", "fox", "ledger", "ops", "theater",
+}
 # 最上位の README が名指してよいプラグイン．refine は美の基準を，heal は定義の
 # 治療を，プラグインをまたいで担う．紹介は，どのプラグインも自分の README が持つ．
 SHARED = {"heal", "refine"}
