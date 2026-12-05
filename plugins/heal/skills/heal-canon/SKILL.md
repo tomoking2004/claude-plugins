@@ -3,7 +3,7 @@ name: heal-canon
 description: 規則体系（全 SKILL.md・スキルに添えた文書・正典）の全体を見直し，溜まった重複と食い違いを解消して，実行のたびに読まれる定義の量を減らす．「規則を見直して」「定義全体を整理して」「質が落ちた」など，一回の失敗でなく定義全体の手入れを求められたとき，または /heal:heal-skill が見直しを勧めたときに使う．見直す理由が無いとき（前回から日が浅く，定義の変更も増えた量も少なく，依頼に具体の理由も無く，前回から持ち越して片づいていない項目も無いとき）は，その旨を1行で伝えて終える．一回の失敗の修正は /heal:heal-skill を使う．
 ---
 
-対象：規則体系——全 SKILL.md とスキルに添えた文書，それらが従う正典（BEAUTY.md・RUBRIC.md・LEDGER.md 等）．
+対象：規則体系——全 SKILL.md とスキルに添えた文書，それらが従う正典（BEAUTY.md・RUBRIC.md・LEDGER.md・BLUEPRINT.md・OPS.md 等）．
 
 ## リポジトリ
 
@@ -15,15 +15,15 @@ description: 規則体系（全 SKILL.md・スキルに添えた文書・正典�
 
 ## 前回の見直し以降の定義の変更の件数（見直しの記録が無ければ 0）
 
-!`git log --oneline HEAD '^:/^chore: review the canon' -- ':/*SKILL.md' ':/*skills/*/*.md' ':/*BEAUTY.md' ':/*RUBRIC.md' ':/*LEDGER.md' 2>/dev/null | grep -c '' || true`
+!`git log --oneline HEAD '^:/^chore: review the canon' -- ':/*SKILL.md' ':/*skills/*/*.md' ':/*BEAUTY.md' ':/*RUBRIC.md' ':/*LEDGER.md' ':/*BLUEPRINT.md' ':/*OPS.md' 2>/dev/null | grep -c '' || true`
 
 ## 前回の見直しの時点の定義の量（バイト．見直しの記録が無ければ 0）
 
-!`git grep -h '' ':/^chore: review the canon' -- ':/*SKILL.md' ':/*skills/*/*.md' ':/*BEAUTY.md' ':/*RUBRIC.md' ':/*LEDGER.md' 2>/dev/null | wc -c`
+!`git grep -h '' ':/^chore: review the canon' -- ':/*SKILL.md' ':/*skills/*/*.md' ':/*BEAUTY.md' ':/*RUBRIC.md' ':/*LEDGER.md' ':/*BLUEPRINT.md' ':/*OPS.md' 2>/dev/null | wc -c`
 
 ## 現在の定義の量（バイト）
 
-!`git grep -h '' HEAD -- ':/*SKILL.md' ':/*skills/*/*.md' ':/*BEAUTY.md' ':/*RUBRIC.md' ':/*LEDGER.md' 2>/dev/null | wc -c`
+!`git grep -h '' HEAD -- ':/*SKILL.md' ':/*skills/*/*.md' ':/*BEAUTY.md' ':/*RUBRIC.md' ':/*LEDGER.md' ':/*BLUEPRINT.md' ':/*OPS.md' 2>/dev/null | wc -c`
 
 ## 前回の見直しコミットの本文（持ち越しの在処）
 
