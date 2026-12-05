@@ -1,7 +1,7 @@
 {
   "name": "blueprint",
   "version": "0.6.0",
-  "description": "プロジェクトの構想（目的・仮説・設計・整合条件・評価基準）を .ledger/ に記録し，議論して固め，実装と照合する工程スキル群．",
+  "description": "プロジェクトの方針を議論して固めて .ledger/ に記録し，実装と照合する工程スキル群．",
   "author": {
     "name": "tomoking2004"
   },
