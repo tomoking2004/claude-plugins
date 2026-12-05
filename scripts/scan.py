@@ -155,6 +155,7 @@ COPIES = {
     "まず [BEAUTY": "まず [BEAUTY.md](../../BEAUTY.md) を読み，美の6条と走査の規律に従う．",
     "まず [LEDGER": "まず [LEDGER.md](../../LEDGER.md) を読む．",
     "まず [BLUEPRINT": "まず [BLUEPRINT.md](../../BLUEPRINT.md) を読む．",
+    "まず [OPS": "まず [OPS.md](../../OPS.md) を読む．",
     "列挙で固定しない": "対応を列挙で固定しない（媒体スキルの増減に自動で追従させる）．",
     "大幅に・劇的に等": "測っていない程度の語（大幅に・劇的に等）を使わない",
     "欠ける語": (
@@ -223,7 +224,7 @@ COPIES = {
 # これより短い一致は，語句の偶然の一致と見分けがつかない．
 COPY_MIN = 30
 # 写しの件数の控え．キーの語ごと書き換えた写しは照合を逃れ，件数の減りにだけ現れる．
-COPY_TOTAL = 150
+COPY_TOTAL = 154
 
 DATE = re.compile(r"(?<!\d)20\d{2}[-/年]\d{1,2}")
 # 環境語を許す配布文書．ops は環境の操作そのものを担い，commit-changes・
@@ -232,6 +233,8 @@ DATE = re.compile(r"(?<!\d)20\d{2}[-/年]\d{1,2}")
 # パネルに映すのが役目で，DESIGN.md と README がその働きを語る．
 # 他は環境に依存させない．
 ENV_EXEMPT = (
+    "plugins/ops/OPS.md",
+    "plugins/ops/README.md",
     "plugins/ops/skills/*/SKILL.md",
     "plugins/capstone/skills/commit-changes/SKILL.md",
     "plugins/capstone/skills/release-version/SKILL.md",
