@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, test } from 'claude-code/testing'
 
-const SOLO = 40
+const SOLO = 20
 const MANY = 8
 
 /** エンジンの代わり：ツールの出来事には何も足さず，送られた文をそのまま通す． */
@@ -56,7 +56,7 @@ const spawn = ($: Engine): Promise<readonly string[] | undefined> =>
 const ask = ($: Engine): Promise<unknown> =>
   $.prompt.submit({ text: '次の依頼', wait: false, origin: { kind: 'composer' } })
 
-test('独りで続けると，決めた回数で1回だけ知らせる', async ($, on) => {
+test('独りで続けると，決めた回数で1回だけ知らせ，スキルを読み込んで残りを割るよう求める', async ($, on) => {
   world(on)
 
   for (let i = 1; i < SOLO; i++) expect(await read($)).toBeUndefined()
@@ -64,7 +64,8 @@ test('独りで続けると，決めた回数で1回だけ知らせる', async (
   const note = await read($)
   expect(note).toHaveLength(1)
   expect(note?.[0]).toContain(`を${SOLO}回`)
-  expect(note?.[0]).toContain('/crew:divide-work')
+  expect(note?.[0]).toContain('/crew:divide-work を読み込み')
+  expect(note?.[0]).toContain('「割る」を当てる')
 
   for (let i = 0; i < SOLO; i++) expect(await read($)).toBeUndefined()
 })
