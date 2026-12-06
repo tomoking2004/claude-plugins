@@ -106,14 +106,15 @@ EYE_COLORS = {   # 開いた目の色
 
 
 class Sleepiness:
-    """刻み t での，本体の眠気（コンテキストの量）の表れ．level は0〜3で，分身は常に0．
+    """刻み t での，本体の眠気（コンテキストの量）の表れ．分身は常に段階0．
 
-    shut：目を閉じる．yawn：あくびの経過（あくび中でなければ None）．
+    level：眠気の段階（0〜3）．shut：目を閉じる．yawn：あくびの経過（あくび中でなければ None）．
     nod：頭が下がる量（船をこぐ）．
     """
 
     def __init__(self, t: int, level: int) -> None:
         """段階1でまぶたが重くなり，2であくびが加わる．3は目を閉じて船をこぎ，起きてあくびをする．"""
+        self.level = level
         self.shut = level >= 1 and t % 12 < 3
         start = {2: 18, 3: 36}.get(level)   # あくびの始まり（3はハッと起きたあと）
         self.yawn = None
@@ -307,8 +308,8 @@ QUILL_E, NIB = (170, 164, 154, 255), (40, 40, 52, 255)
 
 
 def quill(px: Pixels, nx: int, ny: int) -> None:
-    """羽ペン．ペン先（nx, ny）から右上へ，軸の左に羽根をつける．"""
-    tx, ty = nx + 6, ny - 13
+    """羽ペン．ペン先（nx, ny）から左上へ（持つ右の前足の肩の側へ），軸の右に羽根をつける．"""
+    tx, ty = nx - 6, ny - 13
     n = 13
     pts = [(round(nx + (tx - nx) * i / n), round(ny + (ty - ny) * i / n))
            for i in range(n + 1)]
@@ -316,47 +317,58 @@ def quill(px: Pixels, nx: int, ny: int) -> None:
         if i >= 4:                              # 羽根（根元と先は細く）
             w = 1 if i in (4, 5, n) else 2
             for k in range(1, w + 1):
-                px[x - k, y] = QUILL_S if k == w else QUILL_V
-            px[x - w - 1, y] = QUILL_E
+                px[x + k, y] = QUILL_S if k == w else QUILL_V
+            px[x + w + 1, y] = QUILL_E
     for i, (x, y) in enumerate(pts):            # 軸とペン先
         px[x, y] = NIB if i < 2 else QUILL_V if i >= 4 else QUILL_S
 
 
-def write(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
-    """書く：座卓の和紙に，羽ペンを左から右へ大きく走らせる．
+LINE = 18             # 「書く」で1行を書く刻み
+LINE_ROWS = (47, 45)  # 書く行の高さ（キツネから見た1行目，2行目の順）
+LINE_START = 37       # 行頭の字の位置（キツネから見た左端．見る人からは右端）
+HAND_Y = 46           # 書く前足の高さ
 
-    行の終わりで戻り，ときどき腕を大きく回してガラスのインク壺に浸す．
-    頭も羽ペンを追って傾く．浸したあとは，新しい紙の行頭で構えて1周を終える．
-    あくびのときは前足を止め，羽ペンを口の前からどける．
+
+def write(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
+    """書く：座卓の和紙に，羽ペンを大きく走らせて2行書く．
+
+    キツネはこちらを向いて座るので，字はキツネから見て左から右へ，行は向こうから手前へ
+    書く（見る人からは，字は右から左へ，行は下から上へ進む）．羽ペンは右の前足（見る人から
+    は左）で持ち，左の前足で紙を押さえる．頭も羽ペンを追って傾く．2行を書いたら，腕を大きく
+    回してガラスのインク壺に浸し，新しい紙の行頭で構えて1周を終える．あくびの間は前足を
+    止め，羽ペンを口の前からどける（その間は字も進まない）．
     """
-    dip = [(30, 42), (22, 37), (15, 35), (11, 37),
-           (11, 37), (15, 35), (22, 37), (30, 42)]
-    done = t if t < 36 else 36 if t < 44 else 0   # 書いた刻み（浸したあとは新しい紙）
-    if sl.yawn is not None:                     # 前足を止め，羽ペンを右へどける
-        hx, hy = 38, 45
-    elif t < 36:
-        hx, hy = 22 + 2 * (done % 9), 46 - (done % 2)
-    elif t < 44:
-        hx, hy = dip[t - 36]
+    dip = [(17, 42), (13, 38), (11, 36), (11, 37),
+           (13, 36), (19, 39), (26, 42), (32, 44)]
+    dipped = 2 * LINE + len(dip)                # 浸し終える刻み．ここからは新しい紙
+    written = []                                # 行ごとの，書き進めた刻みの数（あくびの間は数えない）
+    if t < dipped:
+        for row in range(len(LINE_ROWS)):
+            begin = row * LINE
+            written.append(sum(Sleepiness(u, sl.level).yawn is None
+                               for u in range(begin, min(t, begin + LINE))))
+    if sl.yawn is not None:                     # 前足を止め，羽ペンを左へどける
+        hx, hy = 20, 45
+    elif t < 2 * LINE:                          # 前足は，どちらの行でも同じ高さで走る
+        s = written[t // LINE]
+        hx, hy = LINE_START - 1 - s, HAND_Y - s % 2
+    elif t < dipped:
+        hx, hy = dip[t - 2 * LINE]
     else:                                       # 行頭で構える
-        hx, hy = 22, 45
+        hx, hy = LINE_START - 1, HAND_Y
     lean = 0 if sl.yawn is not None else -1 if hx < 26 else 1 if hx > 34 else 0
     f, px = fox(t, leaf, sl, eyes=not blinking(t, 16, 9),
                 dx=lean, head=(lean, 0))
     low_table(px, 44, 6, legs=(9, 50))
     rect(px, 17, 44, 41, 48, PAPER_PAL["p"])    # 和紙（天板の上に寝かせる）
     line(px, (17, 49), (41, 49), PAPER_PAL["e"])
-    lines = done // 9                           # 書いた字（紙には2行まで見える）
-    spans = [(row, 40) for row in range(min(lines, 2))]
-    if lines < 2 and done < 36:                 # 書きかけの行
-        spans.append((lines, 21 + 2 * (done % 9)))
-    for row, end in spans:
-        for x in range(21, end, 2):
-            color = INK if (x // 2) % 3 else PAPER_PAL["p"]
-            px[x, 46 + row] = px[x + 1, 46 + row] = color
+    for y, s in zip(LINE_ROWS, written):        # 書いた字：1刻みに1ドット，行頭から伸びる
+        for x in range(LINE_START + 1 - s, LINE_START + 1):
+            if (LINE_START - x) // 2 % 3 != 2:  # 2ドットずつ，2つ書いて1つ空ける
+                px[x, y] = INK
     stamp(px, 8, 37, INKWELL_ROWS, INKWELL_PAL)
-    paw(px, 18, 47)
-    quill(px, hx + 1, hy)
+    paw(px, 40, 47)                             # 紙を押さえる左の前足
+    quill(px, hx - 1, hy)
     paw(px, hx, hy)
     return f
 
