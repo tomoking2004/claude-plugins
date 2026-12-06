@@ -148,6 +148,7 @@ const world = (on: On, usage = { tokens: 10_000 }) => {
   on('classic.PermissionDenied', () => ({}))
   on('classic.PostCompact', () => ({}))
   on('classic.SessionStart', () => ({}))
+  on('turn.complete', () => ({ text: '' }))
   // 本体と分身の要求．`step.usage` を，次の要求の使用量として返す（検査が書き換える）．
   const step = { usage: null as TurnUsage | null }
   on('turn.step', async function* (_, e) {
@@ -397,6 +398,29 @@ test('終了の出来事が来ない分身も，一覧で終えたと記され�
   await clock.advance(1)
   await rest($)
   expect((await actors($)).map(actor => actor.alt)).toEqual(['本体：眠る', '分身：眠る', '分身：眠る'])
+})
+
+test('分身は，終了の出来事が来なくても，自分の番が終われば（止められても）すぐに眠る', ONE, async ($, on) => {
+  world(on)
+  await start($)
+  await $.classic.SubagentStart({ agent_id: 'a1', agent_type: 'Explore' })
+  await $.classic.SubagentStart({ agent_id: 'a2', agent_type: 'Explore' })
+  await $.tool.call({ tool: 'Agent', description: '調べもの', prompt: '…', subagent_type: 'Explore' })
+  await $.tool.call({ tool: 'Grep', pattern: 'x', agentId: 'a1' })
+  await $.tool.call({ tool: 'Grep', pattern: 'x', agentId: 'a2' })
+
+  // 本体がまだ返答を終えないうちに，a1 の番が止められて終わる．a2 は働き続ける．
+  const ended = { answer: '', durationMs: 1, isAborted: true, reason: 'aborted', turnId: 't2' } as const
+  await $.turn.complete({ ...ended, agentId: 'a1' })
+  expect((await actors($)).map(actor => actor.alt)).toEqual(['本体：見守る', '分身：眠る', '分身：調べる'])
+
+  // 本体の番の終わりは，分身を眠らせない．
+  await $.turn.complete(ended)
+  expect((await actors($)).map(actor => actor.alt)).toEqual(['本体：見守る', '分身：眠る', '分身：調べる'])
+
+  // 眠った分身も，追加の指示で動き出せば，また働く．
+  await $.tool.call({ tool: 'Read', file_path: '/a', agentId: 'a1' })
+  expect((await actors($))[1]?.alt).toBe('分身：調べる')
 })
 
 test('モデルが答えなければ，依頼の文をそのまま一言にする', ONE, async ($, on) => {

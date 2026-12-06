@@ -472,6 +472,15 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // 分身の番の終わり．止められた番にも必ず来るので，終了の出来事（`classic.SubagentStop`）が
+  // 来なかった分身も，ここで眠らせる．本体の番の終わりには，何もしない．
+  on('turn.complete', async ($, e, next) => {
+    const id = e.agentId
+    if (id !== undefined) await change($, was => cast.finished(was, id))
+
+    return next(e)
+  })
+
   // ユーザーが次の依頼を送った：終えた分身を片づけ，本体の一言をこの依頼のものに付け替える．
   // 完了の知らせなど，機械が入れた番では何もしない．
   on('prompt.submit', async ($, e, next) => {
