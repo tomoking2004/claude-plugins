@@ -4,7 +4,8 @@
 // 切り上げがちだからである．移るかは人が決める：勧めは入力欄の上の帯で伝え，引き継ぎ文は人が
 // `/baton` を走らせたときに書く．帯は残りの仕事を見ずに出るので，移るのが得かは `/baton` の分岐が会話を
 // 読んで見立てる．残りがわずかなら続けることを，運ぶものが無ければ何も渡さずに始めることを勧め，
-// 引き継ぎ文は書かない（もう一度走らせれば書く）．
+// 引き継ぎ文は書かない（もう一度走らせれば書く）．人は `/baton` に言葉を添えて，会話に出ていない次の
+// 仕事や，長く離れることを告げられる．言葉は解釈せずに分岐へ渡し，読み分けは分岐に任せる．
 // 自動の要約には触れず，最後の網として残す．
 // 出来事のフックは眺めるだけで，結果には手を付けない（`next(e)` の答えをそのまま返す）．
 // 自分の答えを返すのは，`/baton` のコマンドと，帯の描画だけである．
@@ -60,11 +61,24 @@ const UNWRITTEN: Record<string, string> = {
   [STAY]: `それでも移るなら，もう一度 /${COMMAND} を走らせる．`,
   [FRESH]: `新しいセッションは，何も渡さずに始めればよい．それでも書かせるなら，もう一度 /${COMMAND} を走らせる．`,
 }
+// 書かなかったとき，どの見立てでも最後に添える文．分岐は会話に出ていない次の仕事を知らない．
+const NEXT_TASK = `次に頼む仕事があるなら，/${COMMAND} <その仕事> と添えれば，その仕事に向けて書く．`
 
-/** 分岐への依頼．`isInsisted` は，書かずに済ませることを勧めたあとで人がもう一度求めたこと． */
-const writing = (isInsisted: boolean): string =>
-  [
+/**
+ * 分岐への依頼．`isInsisted` は，書かずに済ませることを勧めたあとで人がもう一度求めたこと．`words` は
+ * 人が `/baton` に添えた言葉（無ければ空）で，`tokens` はいまのコンテキストのトークン数．
+ */
+const writing = (isInsisted: boolean, words: string, tokens: number | undefined): string => {
+  const hasWords = words !== ''
+
+  return [
     'この会話の続きを新しいセッションへ渡す．新しいセッションはこの会話を見られない．',
+    ...(!hasWords
+      ? []
+      : [
+          `ユーザーが /${COMMAND} に添えて自ら打った言葉：「${words}」`,
+          'この言葉が，次に頼む仕事を告げるか，離れること（就寝や長い離席）を告げるか，その両方かを読み分ける．次に頼む仕事は，会話に出ていなくても次のセッションの仕事なので，引き継ぎ文はその仕事に向けて書き，言葉を原文で引く．離れることを告げる言葉は，引き継ぎ文に書かない．',
+        ]),
     ...(isInsisted
       ? [`1行目は「${MOVE}」で始め，次のセッションに勧めるモデルとエフォートを，理由とともに1行で書く．`]
       : [
@@ -72,6 +86,12 @@ const writing = (isInsisted: boolean): string =>
           `- 運ぶものが無い——仕事が片づいていて，残りも，次のセッションが知るべきことも無いなら，「${FRESH}」で始め，理由を1行で書いて，そこで終える．`,
           `- 残りの仕事がわずかで，この会話の文脈があればすぐ済み，新しいセッションで文脈を作り直すほうが高くつくなら，「${STAY}」で始め，残りの仕事と理由を1行で書いて，そこで終える．`,
           `- どちらでもなければ「${MOVE}」で始め，次のセッションに勧めるモデルとエフォートを，理由とともに1行で書く．`,
+          ...(!hasWords
+            ? []
+            : [
+                `次に頼む仕事が添えてあれば，それも残りの仕事に数え，「${FRESH}」は選ばない．`,
+                `離れることが添えてあれば，戻るまでにプロンプトのキャッシュが切れ，このセッションで続けると，戻った最初の1回でこの会話の全部をキャッシュ無しで読み直す．そこで「${STAY}」は，会話が短く読み直しが安いときにだけ選び，そうでなければ残りの仕事がわずかでも「${MOVE}」を選ぶ．${tokens === undefined ? '' : `いまのコンテキストは${tokens}トークンである．`}`,
+              ]),
         ]),
     'モデルとエフォートは残りの仕事の性質で選ぶ：判断や設計が重いなら上位のモデルと高いエフォート，手順の決まった作業なら軽いモデルと低いエフォート．理由には精度と費用の釣り合いを書く．エフォートを変える理由が無ければ「既定のまま」と書く．モデルは階層で言い，名前は現行のものと確かに知るときだけ添える．',
     '2行目から，新しいセッションへの依頼として引き継ぎ文を書く．貼ればそのまま動き，ユーザーが背景を言い直さずに済み，調べ済みのことを調べ直さず，決まったことを蒸し返さない文にする．',
@@ -82,6 +102,7 @@ const writing = (isInsisted: boolean): string =>
     '会話でユーザーが使った言語で書く．コード・コマンド・パス・エラーの文面は原文のまま書く．',
     '1行目と引き継ぎ文だけを出力し，前置きも後書きも付けない．',
   ].join('\n')
+}
 
 // ── 勧める ───────────────────────────────────────────
 
@@ -169,23 +190,25 @@ const keyOf = async ($: EngineInterface): Promise<string> => `handoff:${await $.
 
 /**
  * 直前の `/baton` が，書かずに済ませることを勧めたか．勧めたすぐあとにもう一度求められたら，見立てを
- * 飛ばして書く．人が別の文を送るか，`/clear` か同じ窓の `/resume` を走らせたら下ろし，次の `/baton` は
- * また見立てる．
+ * 飛ばして書く——言葉が添えてあれば，それも引き継ぎ文に生かす．人が別の文を送るか，`/clear` か
+ * 同じ窓の `/resume` を走らせたら下ろし，次の `/baton` はまた見立てる．
  */
 let isUnwritten = false
 
 /**
  * 分岐に，移るのが得かを見立てさせ，得なら引き継ぎ文を書かせて，残してクリップボードに写す．
- * 返すのは `/baton` の出力．
+ * `words` は人が `/baton` に添えた言葉．返すのは `/baton` の出力．
  */
-const write = async ($: EngineInterface): Promise<{ text: string }> => {
+const write = async ($: EngineInterface, words: string): Promise<{ text: string }> => {
   const files = await edited($)
   const facts =
     files.length === 0
       ? ''
       : `\n\nこの会話で書き換えたファイル（編集のツールの記録から機械で抜いたもの．シェルのコマンドで書き換えたファイルは入らない．最初に読むファイルを選ぶ手がかりにする）：\n${files.map(path => `- ${path}`).join('\n')}`
   const isInsisted = isUnwritten
-  const reply = await $.model.fork({ prompt: writing(isInsisted) + facts })
+  // 量は，添えた言葉が離れることを告げたとき，続けるかを決める材料になる．見立てを飛ばすなら要らない．
+  const tokens = words === '' || isInsisted ? undefined : (await $.session.usage()).context.tokens
+  const reply = await $.model.fork({ prompt: writing(isInsisted, words, tokens) + facts })
   if (!reply.isAnswered) {
     return {
       text: `引き継ぎ文を書けなかった（${reasonOf(reply)}）．前に書いた引き継ぎ文があれば，そのまま残っている．`,
@@ -201,7 +224,7 @@ const write = async ($: EngineInterface): Promise<{ text: string }> => {
     await $.store.delete(await keyOf($))
 
     return {
-      text: `${answer}\n\n——\n引き継ぎ文は書かなかった（前に書いた引き継ぎ文があれば消した）．${UNWRITTEN[verdict]}`,
+      text: `${answer}\n\n——\n引き継ぎ文は書かなかった（前に書いた引き継ぎ文があれば消した）．${UNWRITTEN[verdict]}${NEXT_TASK}`,
     }
   }
 
@@ -290,6 +313,7 @@ export const register: Register = on => {
     await $.command.register({
       name: COMMAND,
       description: '移るのが得かを見立て，引き継ぎ文を書いて新しいセッションへ渡す',
+      argumentHint: '[次に頼む仕事・離席]',
     })
     await restore($)
 
@@ -359,11 +383,11 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('command.run', { command: COMMAND }, async $ => {
+  on('command.run', { command: COMMAND }, async ($, e) => {
     await change($, { band: () => null })
     await update($, isRunning, () => true)
     try {
-      return { ...(await write($)), isTextDisplayOnly: true }
+      return { ...(await write($, e.args.trim())), isTextDisplayOnly: true }
     } finally {
       await update($, isRunning, () => false)
     }

@@ -60,6 +60,7 @@ const world = (on: On) => {
     // 入力欄が文を受けるか．受けないときの理由（`no_composer` など）は，フックからは返せない（エンジンが外す）．
     box: 'ready' as 'ready' | 'busy',
     store: new Map<string, unknown>(),
+    hint: undefined as string | undefined,
   }
   const clock = mock.clock(on, { now: 100_000 })
   on('store.get', (_, e) => ({ value: seen.store.get(e.key) }))
@@ -73,7 +74,11 @@ const world = (on: On) => {
 
     return { value: undefined }
   })
-  on('command.register', () => ({ value: { command: 'baton' } }))
+  on('command.register', (_, e) => {
+    seen.hint = e.argumentHint
+
+    return { value: { command: 'baton' } }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: ROOT }))
   on('session.id', () => ({ value: seen.session }))
@@ -393,6 +398,41 @@ test('分岐への依頼は，原文の引用を短さより優先させ，確�
   expect(seen.forked[0]).toContain('短さより原文を優先する')
   expect(seen.forked[0]).toContain('確かめていないことが無ければ，無いと書く')
   expect(seen.forked[0]).toContain('「既定のまま」')
+})
+
+test('添えた言葉を分岐に渡し，始めることを選ばせず，離れるときの基準とコンテキストの量を添える', async ($, on) => {
+  const seen = world(on)
+  seen.tokens = 123_456
+  await $.session.start({ cwd: ROOT, surface: 'vscode', isInteractive: true })
+  expect(seen.hint).toBeDefined()
+
+  // 言葉は前後の空白を除くだけで，解釈しない．
+  await $.command.run({ ...BATON, args: '  寝る．起きたら README の表を直す  ' })
+  expect(seen.forked[0]).toContain('「寝る．起きたら README の表を直す」')
+  expect(seen.forked[0]).toContain('「始める：」は選ばない')
+  expect(seen.forked[0]).toContain('会話が短く読み直しが安いときにだけ')
+  expect(seen.forked[0]).toContain('123456トークン')
+
+  // 言葉が無ければ，依頼はこれまでのまま．
+  await $.command.run(BATON)
+  expect(seen.forked[1]).not.toContain('添えて自ら打った言葉')
+  expect(seen.forked[1]).not.toContain('トークンである')
+})
+
+test('書かなかったあとに言葉を添えて求めたら，見立てを飛ばし，言葉を生かして書く', async ($, on) => {
+  const seen = world(on)
+  seen.fork.text = FRESH_REPLY
+  await $.session.start({ cwd: ROOT, surface: 'vscode', isInteractive: true })
+
+  const out = await $.command.run(BATON)
+  expect(out.text).toContain('/baton <その仕事>')
+
+  seen.fork.text = MOVE_REPLY
+  await $.command.run({ ...BATON, args: 'README の表を直す' })
+  expect(seen.forked[1]).toContain('「README の表を直す」')
+  expect(seen.forked[1]).not.toContain('始める：')
+  expect(seen.forked[1]).not.toContain('トークンである')
+  expect(seen.copied).toEqual([HANDOFF])
 })
 
 test('見立ての行が無い答えは，全体を引き継ぎ文とする', async ($, on) => {
