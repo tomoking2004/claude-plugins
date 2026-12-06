@@ -48,8 +48,8 @@ INJECTED = re.compile(
 )
 
 # 素の名前がこれらのいずれかと一致するスキルは，素の名前で呼び出せないおそれがある
-# （README の「開発」）．この集合は，公式文書の commands ページが挙げるコマンドと
-# その別名の写しであり，上流で増減すれば失効しうる．
+# （docs/conventions.md の「構成」）．この集合は，公式文書の commands ページが
+# 挙げるコマンドとその別名の写しであり，上流で増減すれば失効しうる．
 BUILTIN_COMMANDS = {
     "add-dir", "advisor", "agents", "allowed-tools", "android", "app",
     "artifact-capabilities", "artifact-diagramming", "artifacts",
@@ -79,7 +79,8 @@ BUILTIN_COMMANDS = {
 }
 
 # 素の名前の先頭に置ける動詞．素の名前は「動詞-目的語」の形にそろえる
-# （README の「構成」）——名詞だけの名前は，素の名前では役目が分からない．
+# （docs/conventions.md の「構成」）——名詞だけの名前は，素の名前では役目が
+# 分からない．
 SKILL_VERBS = {
     "check", "clean", "commit", "complete", "discuss", "distill",
     "divide", "draft", "heal", "refine", "release", "run", "tidy", "update",
@@ -253,8 +254,9 @@ ENV_WORDS = re.compile(
 CLAUDE_CODE_ONLY = {
     "baton", "blueprint", "capstone", "crew", "fox", "ledger", "ops", "theater",
 }
-# 最上位の README が名指してよいプラグイン．refine は美の基準を，heal は定義の
-# 治療を，プラグインをまたいで担う．紹介は，どのプラグインも自分の README が持つ．
+# 最上位の README と docs/ の文書が名指してよいプラグイン．refine は美の基準を，
+# heal は定義の治療を，プラグインをまたいで担う．紹介は，どのプラグインも自分の
+# README が持つ．
 SHARED = {"heal", "refine"}
 # 各プラグインの README が必ず持つ節．
 README_SECTIONS = ("導入", "使い方")
@@ -397,8 +399,13 @@ def check_skills(plugins: set[str]) -> int:
 
 
 def markdown() -> list[Path]:
-    """走査対象の Markdown——リポジトリ直下（README・CLAUDE）と配布文書の全て．"""
-    return sorted(REPO.glob("*.md")) + distributed()
+    """走査対象の Markdown——リポジトリ直下の README・CLAUDE，docs/ の文書，配布文書の全て．"""
+    return sorted(REPO.glob("*.md")) + docs() + distributed()
+
+
+def docs() -> list[Path]:
+    """docs/ の文書——開発の規約と手順．"""
+    return sorted((REPO / "docs").glob("*.md"))
 
 
 def distributed() -> list[Path]:
@@ -473,13 +480,13 @@ def check_articles() -> int:
 
 
 def check_readmes(plugins: set[str]) -> int:
-    """紹介が各プラグインの README にあり，最上位の README に無いか．
+    """紹介が各プラグインの README にあり，最上位の README と docs/ の文書に無いか．
 
     各 README は，表題がプラグイン名で，冒頭の段落が plugin.json の description
     と一致し，README_SECTIONS の節を持つ．「導入」の対応先は CLAUDE_CODE_ONLY と，
-    依存先は `dependencies` と一致する．最上位の README は，コードフェンスの
-    中でも SHARED 以外のプラグインを名指さない——名指さなければ，プラグインを
-    足しても最上位を直さずに済む．走査した README の数を返す．
+    依存先は `dependencies` と一致する．最上位の README と docs/ の文書は，
+    コードフェンスの中でも SHARED 以外のプラグインを名指さない——名指さなければ，
+    プラグインを足してもこれらを直さずに済む．走査した文書の数を返す．
     """
     count = 0
     for name in sorted(plugins):
@@ -511,14 +518,15 @@ def check_readmes(plugins: set[str]) -> int:
         if f"- **依存先**：{declared}" not in lines:
             fail(rel(path), f"依存先の行が dependencies（{declared}）と食い違う")
 
-    top = REPO / "README.md"
-    text = top.read_text(encoding="utf-8")
     for name in sorted(SHARED - plugins):
         fail(SELF, f"SHARED の {name} がプラグインに無い")
-    for name in sorted(plugins - SHARED):
-        if re.search(rf"(?<![A-Za-z]){name}(?![A-Za-z])", text):
-            fail(rel(top), f"プラグイン {name} を名指している")
-    return count + 1
+    overview = [REPO / "README.md", *docs()]
+    for md in overview:
+        text = md.read_text(encoding="utf-8")
+        for name in sorted(plugins - SHARED):
+            if re.search(rf"(?<![A-Za-z]){name}(?![A-Za-z])", text):
+                fail(rel(md), f"プラグイン {name} を名指している")
+    return count + len(overview)
 
 
 def check_copies() -> int:
