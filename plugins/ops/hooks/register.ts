@@ -1,4 +1,5 @@
-// Remote Control の見張り役の様子を，セッションの始まりに1行だけ人の画面へ出す．
+// Remote Control の見張り役の様子を，セッションの始まりに見張り役ごとの箇条書きで人の画面へ出し，
+// 止め方（全部が停止中なら再開の仕方）を1行添える．
 //
 // 見張り役は /ops:run-remote が `~/claude-remote/<名前>/` に置く（Windows は `%USERPROFILE%\claude-remote\`）．
 // `remote.env` を持つフォルダが見張り役の唯一の正で（`bin/` は持たない），`stopped` が在れば停止中，無ければ
@@ -6,8 +7,10 @@
 // 分けて出す．
 // 見張り役が一つも無ければ何も出さない．詳しい様子は /ops:check-job が答える．
 //
-// 出すのは，会話の流れに残る薄い1行で，モデルには送らない．数秒で消える toast は始まりの慌ただしさに紛れ，
+// 出すのは，会話の流れに残る薄い数行で，モデルには送らない．数秒で消える toast は始まりの慌ただしさに紛れ，
 // 常に出ている帯やステータスラインは，見張り役が落ち着いている大半の時間に場所を取るので，どちらも採らない．
+// `$.ui.log` は1回を1行として呼んだ順に出す約束で，改行を含む文の描き方は約束しないので，行ごとに呼ぶ．
+// VS Code などの画面は文を書式でなく素の文字として描くので，Markdown の記号は入れず，記号と字下げだけで整える．
 // 起動し直しの回数は，`remote.log` の `restart` の行のうち直近24時間のものを数える．「前回の知らせから」を
 // 印のファイルで持つと，見張り役が立て直すたびに取り戻すセッションや並行するセッションが印を進め，
 // 人が見る前に数が消える．時間の窓で数えれば，何も書かずに済む．
@@ -23,9 +26,8 @@ const TAIL_BYTES = 256 * 1024
 /** 生きているかを調べるコマンドを待つ時間（ミリ秒）． */
 const PROBE_MS = 10_000
 
-/** 見張り役の様子．1行にはこの順で並べる． */
-const STATES = ['running', 'stopped', 'down'] as const
-type State = (typeof STATES)[number]
+/** 見張り役の様子． */
+type State = 'running' | 'stopped' | 'down'
 /** 様子の呼び名． */
 const LABEL: Record<State, string> = { running: '動作中', stopped: '停止中', down: '動いていない' }
 
@@ -123,32 +125,35 @@ const survey = async ($: EngineInterface): Promise<Watcher[]> => {
   })
 }
 
-/** 画面に出す1行．見張り役が無ければ undefined． */
-const describe = (watchers: readonly Watcher[]): string | undefined => {
-  if (watchers.length === 0) return undefined
+/**
+ * 画面に出す行：見出し，見張り役ごとの行（`watchers` の順），添える頼み方．見張り役が無ければ空．
+ * 頼み方は，動くはずのものが一つでもあれば止め方，全部が停止中なら再開の仕方．
+ */
+const describe = (watchers: readonly Watcher[]): string[] => {
+  if (watchers.length === 0) return []
 
-  const groups = STATES.flatMap(state => {
-    const names = watchers.filter(one => one.state === state).map(one => one.name)
+  const rows = watchers.map(({ name, state, restarts }) => {
+    const restarted = restarts === 0 ? '' : `（${WINDOW_HOURS}時間の起動し直し ${restarts}回）`
 
-    return names.length === 0 ? [] : [`${names.length} つ${LABEL[state]}（${names.join('・')}）`]
+    return `  • ${name} — ${LABEL[state]}${restarted}`
   })
-  const restarted = watchers.filter(one => one.restarts > 0).map(one => `${one.name} ${one.restarts} 回`)
-  const suffix = restarted.length === 0 ? '' : `．直近 ${WINDOW_HOURS} 時間の起動し直し：${restarted.join('・')}`
+  const isAllStopped = watchers.every(one => one.state === 'stopped')
+  const ask = isAllStopped ? '再開するには「rc を再開して」と頼む' : '止めるには「rc を止めて」と頼む'
 
-  return `rc 見張り役：${groups.join('，')}${suffix}`
+  return ['Remote Control の見張り役', ...rows, ask]
 }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    const text = await survey($)
+    const lines = await survey($)
       .then(describe)
       .catch((no: unknown) => {
         $.ui.log(`見張り役を調べられなかった：${String(no)}`, { to: 'debug' })
 
-        return undefined
+        return []
       })
-    if (text !== undefined) $.ui.log(text)
+    for (const line of lines) $.ui.log(line)
 
     return started
   })

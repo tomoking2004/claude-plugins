@@ -116,11 +116,16 @@ const world = (
 /** セッションを始める． */
 const start = ($: Engine): Promise<unknown> => $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
 
-test('動いている見張り役の数と名前を1行で出す', async ($, on) => {
+/** 見出しの行． */
+const HEAD = 'Remote Control の見張り役'
+/** 動くはずのものがあるときに添える行． */
+const STOP = '止めるには「rc を止めて」と頼む'
+
+test('動いている見張り役を，見出しの下に1行ずつ並べ，止め方を添える', async ($, on) => {
   const { shown } = world(on, { folders: { 'desk-notes': { pid: '4242\n', log: '' } }, living: ['4242'] })
 
   await start($)
-  expect(shown).toEqual(['rc 見張り役：1 つ動作中（desk-notes）'])
+  expect(shown).toEqual([HEAD, '  • desk-notes — 動作中', STOP])
 })
 
 test('見張り役が無ければ何も出さず，remote.env の無いフォルダ（bin/ など）は見張り役に数えない', async ($, on) => {
@@ -151,18 +156,26 @@ test('停止中と，止める印が無いのに動いていないものを分�
   })
 
   await start($)
-  expect(shown).toEqual(['rc 見張り役：2 つ動作中（desk-notes・web-api），1 つ停止中（paused），2 つ動いていない（crashed・fresh）'])
+  expect(shown).toEqual([
+    HEAD,
+    '  • crashed — 動いていない',
+    '  • desk-notes — 動作中',
+    '  • fresh — 動いていない',
+    '  • paused — 停止中',
+    '  • web-api — 動作中',
+    STOP,
+  ])
 })
 
-test('停止中のものだけでも出す', async ($, on) => {
+test('停止中のものだけでも出し，止め方の代わりに再開の仕方を添える', async ($, on) => {
   const { shown, probes } = world(on, { folders: { paused: { pid: '200', stopped: true } }, living: ['200'] })
 
   await start($)
-  expect(shown).toEqual(['rc 見張り役：1 つ停止中（paused）'])
+  expect(shown).toEqual([HEAD, '  • paused — 停止中', '再開するには「rc を再開して」と頼む'])
   expect(probes).toEqual([])
 })
 
-test('直近24時間の起動し直しだけを数えて添え，それより前と他の事象は数えない', async ($, on) => {
+test('直近24時間の起動し直しだけを数えて添え，それより前と他の事象は数えず，0回なら添えない', async ($, on) => {
   const log = [
     `${at(NOW - 30 * HOUR)} start kind=server pid=4100`,
     `${at(NOW - 25 * HOUR)} restart wait=5s`,
@@ -179,7 +192,7 @@ test('直近24時間の起動し直しだけを数えて添え，それより前
   })
 
   await start($)
-  expect(shown).toEqual(['rc 見張り役：2 つ動作中（desk-notes・web-api）．直近 24 時間の起動し直し：desk-notes 2 回'])
+  expect(shown).toEqual([HEAD, '  • desk-notes — 動作中（24時間の起動し直し 2回）', '  • web-api — 動作中', STOP])
 })
 
 test('Windows では USERPROFILE の下を見て，tasklist で生死を調べる', async ($, on) => {
@@ -194,7 +207,7 @@ test('Windows では USERPROFILE の下を見て，tasklist で生死を調べ�
   expect(probes).toHaveLength(1)
   expect(probes[0]?.[0]).toBe('tasklist')
   // 10時（日本時間）は，基準の時刻（21時）から24時間の窓に入る．
-  expect(shown).toEqual(['rc 見張り役：1 つ動作中（desk-notes），1 つ動いていない（idle）．直近 24 時間の起動し直し：desk-notes 2 回'])
+  expect(shown).toEqual([HEAD, '  • desk-notes — 動作中（24時間の起動し直し 2回）', '  • idle — 動いていない', STOP])
 })
 
 test('長いログは末尾だけを読み，途中から読んだ先頭の行は数えない', async ($, on) => {
@@ -203,12 +216,12 @@ test('長いログは末尾だけを読み，途中から読んだ先頭の行�
   const { shown } = world(on, { folders: { 'desk-notes': { pid: '100', log } }, living: ['100'] })
 
   await start($)
-  expect(shown).toEqual(['rc 見張り役：1 つ動作中（desk-notes）．直近 24 時間の起動し直し：desk-notes 1 回'])
+  expect(shown).toEqual([HEAD, '  • desk-notes — 動作中（24時間の起動し直し 1回）', STOP])
 })
 
 test('生死を調べられなければ，フォルダを正として動作中と見なす', async ($, on) => {
   const { shown } = world(on, { folders: { 'desk-notes': { pid: '100' } }, isProbeBroken: true })
 
   await start($)
-  expect(shown).toEqual(['rc 見張り役：1 つ動作中（desk-notes）'])
+  expect(shown).toEqual([HEAD, '  • desk-notes — 動作中', STOP])
 })
