@@ -43,7 +43,8 @@ const KIT: Plugin = {
     })
   },
 }
-// 絵が大きいキャラクター．並べる絵の大きさの合計は，「書く」の絵なら3体，「考える」の絵なら7体で，上限を超える．
+// 動く絵が大きいキャラクター．動く絵の大きさの合計は，「書く」の絵なら3体，「考える」の絵なら7体で，上限を超える．
+// 止め絵は小さい．
 const BIG: Plugin = {
   name: 'big',
   register(on) {
@@ -54,7 +55,7 @@ const BIG: Plugin = {
     })
   },
 }
-// 「書く」の絵1枚だけで，並べる絵の大きさの合計の上限を超えるキャラクター．
+// 「書く」の動く絵1枚だけで，並べる絵の大きさの合計の上限を超えるキャラクター．
 const VAST: Plugin = {
   name: 'vast',
   register(on) {
@@ -65,10 +66,37 @@ const VAST: Plugin = {
     })
   },
 }
+// 止め絵が大きいキャラクター．止め絵でも，3体で上限を超える．
+const SOLID: Plugin = {
+  name: 'solid',
+  register(on) {
+    on('session.start', async ($, e, next) => {
+      await $.theater.join({ name: 'solid', title: 'ソリッド', root: '/solid' })
+
+      return next(e)
+    })
+  },
+}
+// 個体と場面を持つキャラクター．本体になれる個体が3つ，それ以外が2つ．
+const BIRD: Plugin = {
+  name: 'bird',
+  register(on) {
+    on('session.start', async ($, e, next) => {
+      await $.theater.join({ name: 'bird', title: 'トリ', root: '/bird' })
+
+      return next(e)
+    })
+  },
+}
 const ONE = { plugins: [FOX] }
 const TWO = { plugins: [FOX, KIT] }
 const HEAVY = { plugins: [BIG] }
 const OVERSIZED = { plugins: [VAST] }
+const DENSE = { plugins: [SOLID] }
+const FLOCK = { plugins: [BIRD] }
+const MIXED = { plugins: [BIRD, FOX] }
+const LEADS = ['red', 'blue', 'green']
+const EXTRAS = ['white', 'brown']
 const WORKING = ['think', 'research', 'write', 'run', 'watch', 'call']
 const INDEX = {
   '/fox': {
@@ -84,13 +112,45 @@ const INDEX = {
   '/kit': { ticks: 8, sprites: ['main-think'], variants: [] },
   '/big': { ticks: 8, sprites: ['main-think', 'main-write', 'sub-write', 'sub-rest'], variants: [] },
   '/vast': { ticks: 8, sprites: ['main-think', 'sub-write'], variants: [] },
+  '/solid': { ticks: 8, sprites: ['main-think'], variants: [] },
+  // 本体になれる個体は，「考える」と「見守る」に場面を1つずつ持ち，「見守る」の場面は眠気の段階2も描き分ける．
+  // それ以外の個体は，「考える」と眠る絵だけを持つ．
+  '/bird': {
+    ticks: 8,
+    sprites: [
+      ...LEADS.flatMap(who =>
+        [
+          'main-think-0',
+          'main-think-scratch-0',
+          'main-research-0',
+          'main-watch-0',
+          'main-watch-2',
+          'main-watch-bath-0',
+          'main-watch-bath-2',
+          'main-rest',
+          'main-deep',
+        ].map(name => `${who}/${name}`),
+      ),
+      ...EXTRAS.flatMap(who => ['main-think-0', 'main-rest', 'main-deep'].map(name => `${who}/${name}`)),
+    ],
+    variants: [],
+    leads: LEADS,
+    extras: EXTRAS,
+  },
 }
-const BIG_SIZE = { think: 40_000, other: 100_000 } // BIG の絵の大きさ（文字数）．「考える」の絵だけが小さい
-const VAST_WRITE = 300_000 // VAST の「書く」の絵の大きさ（文字数）
-const SPRITE = (name: string) =>
-  `<svg xmlns="http://www.w3.org/2000/svg"><style>.a{stroke:#964034}.layer{animation-duration:1s;animation-delay:0s}</style><title>${name}</title><g class="layer" style="animation-name:k1"/></svg>`
+const BIG_SIZE = { think: 40_000, other: 100_000 } // BIG の動く絵の大きさ（文字数）．「考える」の絵だけが小さい
+const VAST_WRITE = 300_000 // VAST の「書く」の動く絵の大きさ（文字数）
+const SOLID_STILL = 100_000 // SOLID の止め絵の大きさ（文字数）
+/**
+ * 絵（`tools/build.py` が書く形）．`moving` 字ぶんを刻み0に見せない層に，`still` 字ぶんを下地に詰める．
+ * 止め絵にすると，層とキーフレームとアニメーションの宣言が落ち，下地だけが残る．
+ */
+const SPRITE = (name: string, moving = 0, still = 0) =>
+  `<svg xmlns="http://www.w3.org/2000/svg"><style>.layer{animation-duration:1s;animation-delay:0s}.off{opacity:0}.a{stroke:#964034}@keyframes k0{0%{opacity:0}50%{opacity:1}}</style><title>${name}</title><g>${' '.repeat(still)}<g class="layer off" style="animation-name:k0">${' '.repeat(moving)}</g></g></svg>`
 /** 絵の名前（`SPRITE` が `<title>` に書いたパスの，拡張子を除く末尾）． */
 const nameOf = (source: string) => source.match(/([a-z0-9-]+)\.svg<\/title>/)?.[1]
+/** 絵の個体（`SPRITE` が `<title>` に書いたパスの，`sprites/` の下のディレクトリ）． */
+const whoOf = (source: string) => source.match(/sprites\/([a-z]+)\/[a-z0-9-]+\.svg<\/title>/)?.[1]
 
 /**
  * エンジンの代わり：プラグインが呼ぶ時計・コマンドの登録・パネル・保存した値・ファイル・コンテキストの量・
@@ -166,8 +226,9 @@ const world = (on: On, usage = { tokens: 10_000 }) => {
   }))
   on('fs.read', (_, e) => {
     const path = e.path.replaceAll('\\', '/')
-    const root = (['/kit', '/big', '/vast'] as const).find(at => path.includes(`${at}/`)) ?? '/fox'
-    const size =
+    const root =
+      (['/kit', '/big', '/vast', '/solid', '/bird'] as const).find(at => path.includes(`${at}/`)) ?? '/fox'
+    const moving =
       root === '/big'
         ? path.includes('think')
           ? BIG_SIZE.think
@@ -177,7 +238,9 @@ const world = (on: On, usage = { tokens: 10_000 }) => {
           : 0
 
     return {
-      value: path.endsWith('index.json') ? JSON.stringify(INDEX[root]) : SPRITE(path).padEnd(size),
+      value: path.endsWith('index.json')
+        ? JSON.stringify(INDEX[root])
+        : SPRITE(path, moving, root === '/solid' ? SOLID_STILL : 0),
     }
   })
 
@@ -282,7 +345,7 @@ test('切り替えてすぐの役割は，2秒経ってから替わる', ONE, as
   expect((await actors($))[0]?.alt).toBe('本体：書く')
 })
 
-test('分身の絵は，個体ごとに位相と色が変わる', ONE, async ($, on) => {
+test('分身の絵は，分身ごとに位相と色が変わる', ONE, async ($, on) => {
   world(on)
   await start($)
   await $.classic.SubagentStart({ agent_id: 'a1', agent_type: 'general-purpose' })
@@ -701,64 +764,94 @@ test('持っていない絵は，本体の絵・眠気を描き分けない絵�
   const drawn = await actors($)
   expect(drawn.map(actor => actor.alt)).toEqual(['本体：調べる', '分身：調べる'])
   expect(drawn.every(actor => actor.source.includes('kit/sprites/main-think.svg'))).toBe(true)
-  // 位相は，キャラクターの刻み（8刻み）のどこかへ，個体ごとにずらす．
+  // 位相は，キャラクターの刻み（8刻み）のどこかへ，分身ごとにずらす．
   expect(drawn[1]?.source).toMatch(/animation-delay:-0(\.[1-7])?s/)
 })
 
-test('並べる絵が大きすぎるときは，先の演者から入るだけ絵と一言を出し，入らない演者は省いて断る', HEAVY, async ($, on) => {
-  world(on)
+test('動く絵が大きすぎて入らない演者は，省かずに，同じ絵の刻み0の止め絵で出す', HEAVY, async ($, on) => {
+  const { clock } = world(on)
   await start($)
   const write = (agentId?: string) =>
     $.tool.call({ tool: 'Write', file_path: '/a', content: '', ...(agentId === undefined ? {} : { agentId }) })
-  const names = async () => (await actors($)).map(actor => nameOf(actor.source))
   for (const id of ['a1', 'a2']) {
     await $.classic.SubagentStart({ agent_id: id, agent_type: 'Explore' })
     await write(id)
   }
   await write()
 
-  // 「書く」の絵は2枚まで入る．本体と先に加わった分身が取り，後の分身は，小さい絵で代えずに，一言ごと省く．
+  // 「書く」の動く絵は2枚まで入る．本体と先に加わった分身が取り，後の分身は，別の絵で代えずに，同じ絵の止め絵で出す．
   const drawn = await actors($)
-  expect(drawn.map(actor => nameOf(actor.source))).toEqual(['main-write', 'sub-write'])
+  expect(drawn.map(actor => nameOf(actor.source))).toEqual(['main-write', 'sub-write', 'sub-write'])
+  expect(drawn.map(actor => actor.source.includes('animation'))).toEqual([true, true, false])
+  // 止め絵は，刻み0に見せない層もキーフレームも持たない．
+  expect(drawn[2]?.source).not.toContain('layer off')
+  expect(drawn[2]?.source).not.toContain('@keyframes')
   expect(drawn.reduce((sum, actor) => sum + actor.source.length, 0)).toBeLessThan(262_144)
-  expect(await captions($)).toEqual(['', 'Explore', 'ほか1体は，この画面が一度に描ける量を超えるので，省いている．'])
+  expect(await captions($)).toEqual(['', 'Explore', 'Explore'])
 
-  // 眠る分身は，働く分身より後に絵を取る．先に加わっていても，「眠る」の絵は入らない．
+  // 眠る分身は，働く分身より後に絵を取る．先に加わっていても，止め絵になる（動かす絵の入れ替えは，間を置く）．
   await $.classic.SubagentStop({
     agent_id: 'a1',
     agent_type: 'Explore',
     agent_transcript_path: '/t',
     stop_hook_active: false,
   })
-  expect(await names()).toEqual(['main-write', 'sub-write'])
+  await actors($)
+  await clock.advance(500)
+  expect((await actors($)).map(actor => [nameOf(actor.source), actor.source.includes('animation')])).toEqual([
+    ['main-write', true],
+    ['sub-rest', false],
+    ['sub-write', true],
+  ])
 
-  // 入らない絵の後の演者でも，入る絵は出す．
+  // 入らない絵の後の演者でも，入る絵は動かす．
   await $.classic.SubagentStart({ agent_id: 'a3', agent_type: 'Explore' })
-  expect(await names()).toEqual(['main-write', 'sub-write', 'main-think'])
+  expect((await actors($)).map(actor => [nameOf(actor.source), actor.source.includes('animation')])).toEqual([
+    ['main-write', true],
+    ['sub-rest', false],
+    ['sub-write', true],
+    ['main-think', true],
+  ])
 })
 
-test('小さい絵なら多く並び，それでも上限を超える演者は省く', HEAVY, async ($, on) => {
+test('止め絵も入らない演者は，一言ごと省いて断る', DENSE, async ($, on) => {
   world(on)
   await start($)
-  for (const id of ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']) {
+  for (const id of ['a1', 'a2']) {
     await $.classic.SubagentStart({ agent_id: id, agent_type: 'Explore' })
   }
 
-  // 「考える」の絵は6枚まで入る．7体目は省く．
-  expect((await actors($)).map(actor => nameOf(actor.source))).toEqual(Array(6).fill('main-think'))
-  expect((await captions($)).at(-1)).toBe('ほか1体は，この画面が一度に描ける量を超えるので，省いている．')
+  // 止め絵は2枚まで入る．3体目は省く．
+  expect((await actors($)).map(actor => nameOf(actor.source))).toEqual(['main-think', 'main-think'])
+  expect(await captions($)).toEqual(['', 'Explore', 'ほか1体は，この画面が一度に描ける量を超えるので，省いている．'])
 })
 
-test('絵の大きさの合計を，上限に収める', () => {
-  expect(cast.fitted([100, 100, 100], 250)).toEqual([true, true, false])
-  // 残りにちょうど入る絵は出す．
-  expect(cast.fitted([100, 150, 1], 250)).toEqual([true, true, false])
-  // 入らない絵の後の演者でも，入る絵は出す．
-  expect(cast.fitted([100, 100, 100, 40], 250)).toEqual([true, true, false, true])
-  // 絵の無い演者は，出さない．
-  expect(cast.fitted([undefined, 10], 15)).toEqual([false, true])
-  // 上限が無ければ，どの演者にも絵を出す．
-  expect(cast.fitted([100, 100], Infinity)).toEqual([true, true])
+test('絵の大きさの合計と動かす数を，上限に収める', () => {
+  const size = (moving: number, still = 10) => ({ moving, still })
+  // 先の演者から，入るだけ動かし，残りは止め絵で出す．
+  expect(cast.fitted([size(100), size(100), size(100)], 250, 6)).toEqual(['moving', 'moving', 'still'])
+  // 残りにちょうど入る絵は動かす．
+  expect(cast.fitted([size(100), size(140), size(100)], 250, 6)).toEqual(['moving', 'moving', 'still'])
+  // 入らない絵の後の演者でも，入る絵は動かす．
+  expect(cast.fitted([size(100), size(100), size(100), size(40)], 250, 6)).toEqual([
+    'moving',
+    'moving',
+    'still',
+    'moving',
+  ])
+  // 動かす数の上限を超えた演者は，止め絵で出す．
+  expect(cast.fitted([size(20), size(20), size(20)], 250, 2)).toEqual(['moving', 'moving', 'still'])
+  // 止め絵を先に置く：後の演者の止め絵が入らなくなるなら，先の演者も動かさない．
+  expect(cast.fitted([size(100, 40), size(100, 40), size(100, 40)], 150, 6)).toEqual(['still', 'still', 'still'])
+  // 止め絵も入らない演者と，絵の無い演者は，省く．
+  expect(cast.fitted([size(100, 60), size(100, 60), undefined, size(100, 30)], 100, 6)).toEqual([
+    'still',
+    'omitted',
+    'omitted',
+    'still',
+  ])
+  // 上限が無ければ，どの演者も動かす．
+  expect(cast.fitted([size(100), size(100)], Infinity, Infinity)).toEqual(['moving', 'moving'])
 })
 
 test('動かす絵は6枚までで，本体・働く分身・眠る分身の順に取る', ONE, async ($, on) => {
@@ -783,8 +876,8 @@ test('動かす絵は6枚までで，本体・働く分身・眠る分身の順�
   expect(await moving()).toEqual([true, false, true, true, true, true, true, false])
 })
 
-test('省いた演者は，動かす絵の位置に数えない', OVERSIZED, async ($, on) => {
-  world(on)
+test('動く絵が入らず止め絵になった演者は，動かす枠を取らない', OVERSIZED, async ($, on) => {
+  const { clock } = world(on)
   await start($)
   for (const id of ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7']) {
     await $.classic.SubagentStart({ agent_id: id, agent_type: 'Explore' })
@@ -792,10 +885,20 @@ test('省いた演者は，動かす絵の位置に数えない', OVERSIZED, asy
   const moving = async () => (await actors($)).map(actor => actor.source.includes('animation'))
   expect(await moving()).toEqual([true, true, true, true, true, true, false, false])
 
-  // 書き始めた分身は絵が入らず省かれ，後ろの絵が1つずつ前へ詰まる．動かす位置は変わらないので，
-  // 間を置かずに6枚を動かす．
+  // 書き始めた分身は動く絵が入らず，止め絵になる．空いた枠は，次の演者が，間を置いてから取る．
   await $.tool.call({ tool: 'Write', file_path: '/a', content: '', agentId: 'a2' })
-  expect(await moving()).toEqual([true, true, true, true, true, true, false])
+  expect(await moving()).toEqual([true, true, false, true, true, true, false, false])
+  await clock.advance(500)
+  expect(await moving()).toEqual([true, true, false, true, true, true, true, false])
+})
+
+test('省いた演者は，動かす絵の位置に数えない', () => {
+  // 位置は，置く絵の並びで数える．止め絵も入らない演者の後ろの演者は，前へ詰めて数える．
+  expect(cast.fitted([{ moving: 50, still: 10 }, { moving: 500, still: 300 }, { moving: 50, still: 10 }], 200, 6)).toEqual([
+    'moving',
+    'omitted',
+    'moving',
+  ])
 })
 
 test('絵の大きさと動かす数の上限は VS Code だけに当て，ほかの画面では全員をその絵のまま動かす', HEAVY, async ($, on) => {
@@ -807,14 +910,17 @@ test('絵の大きさと動かす数の上限は VS Code だけに当て，ほ�
     await $.tool.call({ tool: 'Write', file_path: '/a', content: '', agentId: id })
   }
 
+  const names = ['main-write', ...Array<string>(7).fill('sub-write')]
   for (const surface of ['desktop', 'mobile'] as const) {
     const drawn = await actors($, surface)
-    expect(drawn.map(actor => nameOf(actor.source))).toEqual(['main-write', ...Array<string>(7).fill('sub-write')])
+    expect(drawn.map(actor => nameOf(actor.source))).toEqual(names)
     expect(drawn.every(actor => actor.source.includes('animation'))).toBe(true)
   }
 
-  // VS Code では，入る2体にだけ絵を出す．
-  expect((await actors($)).map(actor => nameOf(actor.source))).toEqual(['main-write', 'sub-write'])
+  // VS Code では，入る2体だけを動かし，残りは止め絵で出す．
+  const drawn = await actors($)
+  expect(drawn.map(actor => nameOf(actor.source))).toEqual(names)
+  expect(drawn.map(actor => actor.source.includes('animation'))).toEqual([true, true, ...Array<boolean>(6).fill(false)])
 })
 
 test('本体が眠る間，パネルの下に，キャッシュが切れるまでの残りを分で書き，切れたら深く眠る', ONE, async ($, on) => {
@@ -889,10 +995,10 @@ test('眠りの深さの行は端末でも書き，見守る間と，寿命が�
   expect(await captions($)).toEqual([''])
 })
 
-test('省いた演者の断りと眠りの深さの行が両方あれば，断りを先に書く', HEAVY, async ($, on) => {
+test('省いた演者の断りと眠りの深さの行が両方あれば，断りを先に書く', DENSE, async ($, on) => {
   const { step } = world(on)
   await start($)
-  for (const id of ['a1', 'a2', 'a3']) {
+  for (const id of ['a1', 'a2']) {
     await $.classic.SubagentStart({ agent_id: id, agent_type: 'Explore' })
     await $.classic.SubagentStop({
       agent_id: id,
@@ -905,7 +1011,7 @@ test('省いた演者の断りと眠りの深さの行が両方あれば，断�
   await request($)
   await rest($)
 
-  // 眠る分身の絵は2枚まで入り，3体目を省く．
+  // 止め絵は2枚まで入り，3体目を省く．
   expect((await captions($)).slice(-2)).toEqual([
     'ほか1体は，この画面が一度に描ける量を超えるので，省いている．',
     '深く眠るまで，あと5分．',
@@ -948,25 +1054,286 @@ test('キャッシュが切れるまでの残りの分と，表示が次に変�
   ])
 })
 
-test('絵の候補は，望ましい順に並ぶ', () => {
+test('絵は，分身の絵・眠気の段階の絵・描き分けない絵・「考える」の絵の順に探す', () => {
   const sub = { ...cast.EMPTY.actors[0]!, id: 'a1', role: 'run' as const }
   const all = { actors: [{ ...cast.EMPTY.actors[0]!, role: 'run' as const }, sub], sleepiness: 2 }
-  expect(cast.spritesOf(all, all.actors[0]!)).toEqual([
-    'main-run-2',
-    'main-run-0',
-    'main-run',
-    'main-think-2',
-    'main-think-0',
-    'main-think',
+  const [main] = all.actors
+  const pick = (actor: typeof sub, owned: string[]) => cast.pictured(all, actor, owned, false)
+  expect(pick(main!, ['main-run-2', 'main-run-0', 'main-think-2'])).toBe('main-run-2')
+  expect(pick(main!, ['main-run-0', 'main-think-2'])).toBe('main-run-0')
+  expect(pick(main!, ['main-run', 'main-think-2'])).toBe('main-run')
+  expect(pick(main!, ['main-think-2', 'main-think-0'])).toBe('main-think-2')
+  expect(pick(main!, ['main-think'])).toBe('main-think')
+  expect(pick(main!, [])).toBe(undefined)
+  // 分身に眠気は無い．
+  expect(pick(sub, ['sub-run', 'main-run-2', 'main-run-0'])).toBe('sub-run')
+  expect(pick(sub, ['main-run-2', 'main-run-0', 'sub-think'])).toBe('main-run-0')
+  expect(pick(sub, ['main-run', 'sub-think'])).toBe('main-run')
+  expect(pick(sub, ['sub-think', 'main-think-0'])).toBe('sub-think')
+})
+
+test('役割の場面は，持っている絵の名前から読み，くじで同じ確率に選ぶ', () => {
+  const actor = { ...cast.EMPTY.actors[0]!, role: 'watch' as const }
+  const owned = ['main-think-0', 'main-watch-0', 'main-watch-2', 'main-watch-bath-0', 'main-watch-preen']
+  const at = (lot: number, sleepiness = 0, id = 'main') => {
+    const one = { ...actor, id, lot }
+
+    return cast.pictured({ actors: [one], sleepiness }, one, owned, false)
+  }
+  // 場面は3つ（場面の付かない絵，bath，preen）で，くじの3等分に当たる．
+  expect([0, 0.33, 0.34, 0.66, 0.67, 0.99].map(lot => at(lot))).toEqual([
+    'main-watch-0',
+    'main-watch-0',
+    'main-watch-bath-0',
+    'main-watch-bath-0',
+    'main-watch-preen',
+    'main-watch-preen',
   ])
-  expect(cast.spritesOf(all, sub)).toEqual([
-    'sub-run',
-    'main-run-0',
-    'main-run',
-    'sub-think',
-    'main-think-0',
-    'main-think',
+  // 眠気の段階が変わっても場面は変わらず，その段階の絵が無ければ段階0の絵で代える．
+  expect([0, 0.5, 0.9].map(lot => at(lot, 2))).toEqual(['main-watch-2', 'main-watch-bath-0', 'main-watch-preen'])
+  // 分身も，本体の絵の場面から選ぶ．
+  expect(at(0.5, 2, 'a1')).toBe('main-watch-bath-0')
+  // 場面を持たない役割では，くじによらず同じ絵．
+  const thinker = { ...actor, role: 'think' as const, lot: 0.9 }
+  expect(cast.pictured({ actors: [thinker], sleepiness: 0 }, thinker, owned, false)).toBe('main-think-0')
+})
+
+test('深い眠りの間，眠る演者には深い眠りの絵を出し，無ければ眠る絵で代える', () => {
+  const main = { ...cast.EMPTY.actors[0]!, isIdle: true }
+  const sub = { ...cast.EMPTY.actors[0]!, id: 'a1', isDone: true }
+  const busy = { ...cast.EMPTY.actors[0]!, id: 'a2', isDone: false }
+  const asleep = { actors: [main, sub], sleepiness: 1 }
+  const owned = ['main-think-0', 'main-rest', 'main-deep', 'sub-rest']
+  expect(cast.pictured(asleep, main, owned, true)).toBe('main-deep')
+  expect(cast.pictured(asleep, sub, owned, true)).toBe('main-deep')
+  expect(cast.pictured(asleep, sub, [...owned, 'sub-deep'], true)).toBe('sub-deep')
+  expect(cast.pictured(asleep, main, ['main-think-0', 'main-rest'], true)).toBe('main-rest')
+  // 深い眠りでなければ，眠る絵．
+  expect(cast.pictured(asleep, main, owned, false)).toBe('main-rest')
+  expect(cast.pictured(asleep, sub, owned, false)).toBe('sub-rest')
+  // 眠っていない演者は，深い眠りの絵にならない．
+  expect(cast.pictured({ actors: [main, busy], sleepiness: 0 }, busy, owned, true)).toBe('main-think-0')
+})
+
+test('個体は，列にいない本体になれる個体から付け，出払えば，それ以外の個体を少ない順・並び順に付ける', () => {
+  const troupe = { leads: LEADS, extras: EXTRAS }
+  const first = () => 0
+  const born = (id: string) => ({ ...cast.EMPTY.actors[0]!, id })
+  const who = (state: typeof cast.EMPTY) => state.actors.map(actor => actor.individual)
+  const of = (ids: string[]) => cast.enrolled({ actors: ids.map(born), sleepiness: 0 }, troupe, first)
+  expect(who(of(['main', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6']))).toEqual([
+    'red',
+    'blue',
+    'green',
+    'white',
+    'brown',
+    'white',
+    'brown',
   ])
+  // 乱数は，空いている個体の中から選ぶ．
+  expect(who(cast.enrolled({ actors: [born('main'), born('a1')], sleepiness: 0 }, troupe, () => 0.99))).toEqual([
+    'green',
+    'blue',
+  ])
+  // 付いた個体は変えず，状態も変えない．
+  const full = of(['main', 'a1', 'a2', 'a3'])
+  expect(cast.enrolled(full, troupe, () => 0.5)).toBe(full)
+  // 分身が列を外れて空いた個体は，次の分身が取る．
+  const left = { ...full, actors: full.actors.filter(actor => actor.id !== 'a1') }
+  expect(who(cast.enrolled({ ...left, actors: [...left.actors, born('a9')] }, troupe, first))).toEqual([
+    'red',
+    'green',
+    'white',
+    'blue',
+  ])
+  // 個体を持たないキャラクターでは，誰にも付けない．付いていた個体は外す．
+  const none = { leads: [], extras: [] }
+  expect(who(cast.enrolled(full, none, first))).toEqual(['', '', '', ''])
+  expect(cast.enrolled(cast.EMPTY, none, first)).toBe(cast.EMPTY)
+  // 本体になれない個体を持つ本体と，このキャラクターのものでない個体を持つ演者には，付け直す．
+  const odd = { actors: [{ ...born('main'), individual: 'white' }, { ...born('a1'), individual: 'grey' }], sleepiness: 0 }
+  expect(who(cast.enrolled(odd, troupe, first))).toEqual(['red', 'blue'])
+})
+
+test('本体は，いまの個体と列にいる分身の個体を除いた個体へ替わり，空きが無ければ替わらない', () => {
+  const troupe = { leads: LEADS, extras: EXTRAS }
+  const born = (id: string, individual: string) => ({ ...cast.EMPTY.actors[0]!, id, individual })
+  const who = (state: typeof cast.EMPTY) => state.actors[0]?.individual
+  const alone = { actors: [born('main', 'red')], sleepiness: 0 }
+  expect(who(cast.swapped(alone, troupe, () => 0))).toBe('blue')
+  expect(who(cast.swapped(alone, troupe, () => 0.99))).toBe('green')
+  const pair = { actors: [born('main', 'red'), born('a1', 'blue')], sleepiness: 0 }
+  expect(who(cast.swapped(pair, troupe, () => 0))).toBe('green')
+  const trio = { actors: [...pair.actors, born('a2', 'green')], sleepiness: 0 }
+  expect(cast.swapped(trio, troupe, () => 0)).toBe(trio)
+})
+
+test('場面のくじは，画面に出す役割が替わった演者と，加わった演者だけが引き直す', () => {
+  const main = { ...cast.EMPTY.actors[0]!, lot: 0.1 }
+  const sub = { ...cast.EMPTY.actors[0]!, id: 'a1', lot: 0.2 }
+  const was = { actors: [main, sub], sleepiness: 0 }
+  const lots = (next: typeof was) => cast.staged(was, next, () => 0.9).actors.map(actor => actor.lot)
+  // 役割が続く間は，眠気の段階が変わっても引き直さない．
+  const sleepier = { ...was, sleepiness: 2 }
+  expect(cast.staged(was, sleepier, () => 0.9)).toBe(sleepier)
+  // 役割が替わった演者．
+  expect(lots({ ...was, actors: [{ ...main, role: 'watch' as const }, sub] })).toEqual([0.9, 0.2])
+  // 「呼ぶ」になったときも，元の役割へ戻ったときも引き直す．
+  const calling = { ...was, actors: [main, { ...sub, asks: ['t1'] }] }
+  expect(lots(calling)).toEqual([0.1, 0.9])
+  expect(cast.staged(calling, was, () => 0.9).actors.map(actor => actor.lot)).toEqual([0.1, 0.9])
+  // 加わった演者．
+  expect(lots({ ...was, actors: [main, sub, { ...sub, id: 'a2', lot: 0 }] })).toEqual([0.1, 0.2, 0.9])
+})
+
+test('個体を持つキャラクターでは，演者ごとに個体が付き，本体になれる個体は重ならない', FLOCK, async ($, on) => {
+  world(on)
+  await start($)
+  const who = async () => (await actors($)).map(actor => whoOf(actor.source))
+  // 本体には，加わってすぐ，本体になれる個体が付く．
+  const [main] = await who()
+  expect(LEADS).toContain(main)
+  expect((await actors($))[0]?.source).toContain(`/bird/sprites/${main}/main-think-0.svg`)
+
+  for (const id of ['a1', 'a2', 'a3', 'a4', 'a5']) {
+    await $.classic.SubagentStart({ agent_id: id, agent_type: 'Explore' })
+  }
+  const flock = await who()
+  // 先の3体が本体になれる個体を分け合い，4体目からは，それ以外の個体を並び順に繰り返す．
+  expect([...flock.slice(0, 3)].sort()).toEqual([...LEADS].sort())
+  expect(flock.slice(3)).toEqual(['white', 'brown', 'white'])
+
+  // 役割が替わっても，分身が眠っても，個体は変わらない．
+  await $.tool.call({ tool: 'Read', file_path: '/a', agentId: 'a1' })
+  await $.classic.SubagentStop({
+    agent_id: 'a3',
+    agent_type: 'Explore',
+    agent_transcript_path: '/t',
+    stop_hook_active: false,
+  })
+  expect([...(await who())].sort()).toEqual([...flock].sort())
+  // それ以外の個体は，持っていない役割の絵を「考える」の絵で代え，眠れば眠る絵になる．
+  expect((await actors($)).filter(actor => whoOf(actor.source) === 'white').map(actor => nameOf(actor.source)).sort()).toEqual([
+    'main-rest',
+    'main-think-0',
+  ])
+})
+
+test('本体は，ユーザー自身の依頼のたびに別の個体へ替わる', FLOCK, async ($, on) => {
+  world(on)
+  await start($)
+  const who = async () => (await actors($)).map(actor => whoOf(actor.source))
+  let [main] = await who()
+  for (const text of ['一つ目', '二つ目', '三つ目', '四つ目']) {
+    await say($, text)
+    const [next] = await who()
+    expect(LEADS).toContain(next)
+    expect(next).not.toBe(main)
+    main = next
+  }
+
+  // 機械が入れた番と，スラッシュコマンドの入力では替わらない．
+  await notify($, '知らせ')
+  expect((await who())[0]).toBe(main)
+  await $.prompt.submit({
+    text: '/compact',
+    wait: false,
+    origin: { kind: 'composer' },
+    command: { name: 'compact', args: '' },
+  })
+  expect((await who())[0]).toBe(main)
+
+  // 働いている分身の個体へは替わらない．2体が残りの個体を持っていれば，替わらない．
+  await $.classic.SubagentStart({ agent_id: 'a1', agent_type: 'Explore' })
+  const [, sub] = await who()
+  await say($, '五つ目')
+  const [next] = await who()
+  expect([main, sub]).not.toContain(next)
+  await $.classic.SubagentStart({ agent_id: 'a2', agent_type: 'Explore' })
+  await say($, '六つ目')
+  expect((await who())[0]).toBe(next)
+})
+
+test('役割が替わるたびに場面を選び直し，役割が続く間は，眠気の段階が変わっても保つ', FLOCK, async ($, on) => {
+  const { clock, usage } = world(on)
+  await start($)
+  const name = async () => nameOf((await actors($))[0]?.source ?? '')
+  const seen = new Set<string | undefined>()
+  // 「見守る」と「調べる」を行き来する．「見守る」のたびに，2つの場面のどちらかが出る．
+  for (let i = 0; i < 40; i++) {
+    await $.tool.call({ tool: 'Agent', description: '調べもの', prompt: '…', subagent_type: 'Explore' })
+    const scene = await name()
+    seen.add(scene)
+    // 役割が続く間は変わらない．眠気の段階が上がれば，同じ場面の，その段階の絵になる．
+    usage.tokens = 160_000
+    await $.tool.call({ tool: 'Agent', description: '調べもの', prompt: '…', subagent_type: 'Explore' })
+    expect(await name()).toBe(scene?.replace(/0$/, '2'))
+    usage.tokens = 10_000
+    await clock.advance(cast.HOLD_MS)
+    await $.tool.call({ tool: 'Read', file_path: '/a' })
+    expect(await name()).toBe('main-research-0')
+    await clock.advance(cast.HOLD_MS)
+  }
+  expect([...seen].sort()).toEqual(['main-watch-0', 'main-watch-bath-0'])
+})
+
+test('眠りの深さの行が「深く眠っている．」に替わると，本体も眠る分身も深い眠りの絵に替わる', FLOCK, async ($, on) => {
+  const { clock, step } = world(on)
+  await start($)
+  await $.classic.SubagentStart({ agent_id: 'a1', agent_type: 'Explore' })
+  await $.classic.SubagentStop({
+    agent_id: 'a1',
+    agent_type: 'Explore',
+    agent_transcript_path: '/t',
+    stop_hook_active: false,
+  })
+  step.usage = spent({ '5m': 100 })
+  await request($)
+  await rest($)
+  const names = async () => (await actors($)).map(actor => nameOf(actor.source))
+  expect(await names()).toEqual(['main-rest', 'main-rest'])
+  expect((await captions($)).at(-1)).toBe('深く眠るまで，あと5分．')
+
+  await clock.advance(5 * 60_000 - 1)
+  expect(await names()).toEqual(['main-rest', 'main-rest'])
+  await clock.advance(1)
+  expect((await captions($)).at(-1)).toBe('深く眠っている．')
+  expect(await names()).toEqual(['main-deep', 'main-deep'])
+
+  // 話しかけると，起きる（「考える」の場面は，2つのどちらか）．
+  await say($, '次の依頼')
+  expect(await names()).toEqual([expect.stringMatching(/^main-think(-scratch)?-0$/)])
+})
+
+test('深い眠りの絵を持たないキャラクターは，深く眠っても眠る絵のまま', ONE, async ($, on) => {
+  const { clock, step } = world(on)
+  await start($)
+  step.usage = spent({ '5m': 100 })
+  await request($)
+  await rest($)
+  await clock.advance(5 * 60_000)
+  expect((await captions($)).at(-1)).toBe('深く眠っている．')
+  expect((await actors($)).map(actor => nameOf(actor.source))).toEqual(['main-rest'])
+})
+
+test('映すキャラクターを切り替えると，個体の割り当てをやり直す', MIXED, async ($, on) => {
+  world(on)
+  await start($)
+  await $.classic.SubagentStart({ agent_id: 'a1', agent_type: 'Explore' })
+  const who = async () => (await actors($)).map(actor => whoOf(actor.source))
+  const flock = await who()
+  expect(new Set(flock).size).toBe(2)
+  expect(flock.every(name => LEADS.includes(name ?? ''))).toBe(true)
+
+  // 個体を持たないキャラクターでは，今までどおり，個体の無い絵で映る．
+  await open($, 'fox')
+  expect((await actors($)).map(actor => actor.source.match(/\/fox\/sprites\/[a-z0-9-]+\.svg/) !== null)).toEqual([true, true])
+
+  // 個体を持つキャラクターへ戻すと，付け直す．
+  await open($, 'bird')
+  const again = await who()
+  expect(new Set(again).size).toBe(2)
+  expect(again.every(name => LEADS.includes(name ?? ''))).toBe(true)
 })
 
 test('端末では，役割を文字で並べる', ONE, async ($, on) => {

@@ -5,15 +5,19 @@
 絵の元は，キャラクターの art/ から読む．
 
 - art/draw.py があれば，それを読み込む．`sprites()` が，絵の名前 → 刻みごとの絵
-  （64×64，RGBA）を返す．`VARIANTS`（個体ごとに置き換える色の組．先頭の組が元の色）と
+  （64×64，RGBA）を返す．`VARIANTS`（分身ごとに置き換える色の組．先頭の組が元の色）と
   `ICON`（アイコンにする絵）は，あれば使う．
+  個体を描き分けるなら，`sprites()` のキーを全て <個体>/<絵の名前> にし，`LEADS`（本体に
+  なれる個体）と `EXTRAS`（それ以外の個体．無くてもよい）に，個体の名前を並べる．
 - 無ければ，art/ の GIF を読む．ファイル名（拡張子を除く）が絵の名前になる．
 
 書き出すもの（キャラクターのディレクトリの下）：
 
 - sprites/：パネルが流すアニメーション SVG と，絵の一覧 index.json．必ず作り直す．
+  個体を描き分けるなら，SVG は個体ごとの下位ディレクトリに置く．
 - .claude-plugin/icon.png：プラグインの一覧に出るアイコン．必ず作り直す．
 - preview.gif：README に載せる，本体の働く役割を並べた1枚（透過）．必ず作り直す．
+  個体を描き分けるなら，先頭の個体の絵で作る．
 - 確かめ用.gif：全ての絵を並べた1枚（黒背景）．絵を目で確かめるためのもので，
   パスを渡したときだけ作る．
 
@@ -22,13 +26,14 @@ Pillow が要る．
 import importlib.util
 import json
 import re
+import stat
 import sys
 from pathlib import Path
 
 from PIL import Image
 
 Color = tuple[int, int, int, int]
-Variant = list[tuple[int, ...]]               # 個体ごとに置き換える色の組（RGB か RGBA）
+Variant = list[tuple[int, ...]]               # 分身ごとに置き換える色の組（RGB か RGBA）
 Point = tuple[int, int]
 Frames = list[Image.Image]                    # 1枚の絵の，刻みごとの絵
 Cells = dict[Point, Color]                    # 1刻みの絵：(x, y) → 色
@@ -43,9 +48,13 @@ WORKING = ["think", "research", "write", "run", "watch", "call"]   # 働く役�
 ROLES = WORKING + ["rest"]                    # 全ての役割（働き終えた「眠る」を含む）
 LEVELS = range(4)       # 本体の眠気の段階
 REQUIRED = ["main-think-0", "main-think"]     # どちらかが要る（ほかの絵は，これで代えられる）
-# 絵の名前：本体は main-<役割>（眠気の段階を付けるなら main-<役割>-<段階>），分身は sub-<役割>．
-NAME = re.compile(r"main-(?P<role>%s)(-(?P<level>[0-%d]))?|sub-(%s)"
-                  % ("|".join(ROLES), LEVELS[-1], "|".join(ROLES)))
+# 絵の名前：本体は main-<役割>（役割のもう1つの絵なら場面を，眠気の段階を描き分けるなら段階を
+# 付けて main-<役割>-<場面>-<段階>），分身は sub-<役割>（sub-<役割>-<場面>），深い眠りは
+# main-deep と sub-deep．
+NAME = r"main-(%s)(-[a-z]+)?(-[0-%d])?|sub-(%s)(-[a-z]+)?|(main|sub)-deep" % (
+    "|".join(ROLES), LEVELS[-1], "|".join(ROLES))
+# sprites() のキー：絵の名前か，<個体>/<絵の名前>．
+KEY = re.compile(r"((?P<body>[a-z][a-z0-9]*)/)?(%s)" % NAME)
 
 
 def need(ok: object, message: str) -> None:
@@ -72,8 +81,21 @@ def ticks(path: Path) -> Frames:
     return out
 
 
-def load(art: Path) -> tuple[dict[str, Frames], list[Variant], Image.Image]:
-    """絵の元を読む：絵の名前 → 刻みごとの絵，個体ごとに置き換える色の組，アイコンにする絵．"""
+def named(body: str, name: str) -> str:
+    """個体（無ければ空）と絵の名前を，sprites() のキーの形にする．"""
+    return "%s/%s" % (body, name) if body else name
+
+
+def pick(wanted: dict[str, Frames], body: str, names: list[str]) -> str | None:
+    """names のうち，個体 body が持つ最初の絵のキー（どれも無ければ None）．"""
+    return next((named(body, name) for name in names
+                 if named(body, name) in wanted), None)
+
+
+def load(art: Path) -> tuple[dict[str, Frames], list[Variant],
+                             list[str], list[str], Image.Image]:
+    """絵の元を読む：絵の名前 → 刻みごとの絵，分身ごとに置き換える色の組，本体になれる
+    個体とそれ以外の個体（個体を描き分けなければ，どちらも空），アイコンにする絵．"""
     script = art / "draw.py"
     if script.exists():
         sys.path.insert(0, str(art))
@@ -84,22 +106,39 @@ def load(art: Path) -> tuple[dict[str, Frames], list[Variant], Image.Image]:
         wanted = draw.sprites()
         variants = getattr(draw, "VARIANTS", [])
         picture = getattr(draw, "ICON", None)
+        leads = list(getattr(draw, "LEADS", []))
+        extras = list(getattr(draw, "EXTRAS", []))
     else:
         wanted = {path.stem: ticks(path) for path in sorted(art.glob("*.gif"))}
-        variants, picture = [], None
+        variants, picture, leads, extras = [], None, [], []
 
+    bodies = set()
     for key in wanted:
-        need(NAME.fullmatch(key), "絵の名前が決まりに合わない：%s" % key)
+        found = KEY.fullmatch(key)
+        need(found, "絵の名前が決まりに合わない：%s" % key)
+        bodies.add(found["body"])
+    if None in bodies:
+        need(bodies == {None}, "素の名前と，個体を付けた名前が混ざっている")
+        leads, extras = [], []
+    else:
+        need(leads, "個体を描き分けるのに，LEADS が無い")
+        need(len(set(leads + extras)) == len(leads + extras),
+             "LEADS と EXTRAS に同じ個体がある")
+        need(set(leads + extras) == bodies,
+             "LEADS と EXTRAS の個体（%s）が，絵の個体（%s）と合わない"
+             % ("・".join(sorted(set(leads + extras))), "・".join(sorted(bodies))))
+
     # 段階0の絵があると，theater はそれを先に探すので，描き分けない絵はどの演者にも映らない．
-    for role in ROLES:
-        need(not {"main-%s-0" % role, "main-%s" % role} <= set(wanted),
-             "main-%s-0 と main-%s の両方がある（main-%s は映らない）"
-             % (role, role, role))
-    idle = next((key for key in REQUIRED if key in wanted), None)
-    need(idle, "本体の「考える」の絵（%s）が無い" % "・".join(REQUIRED))
+    for key in wanted:
+        need(not (key.endswith("-0") and key[:-2] in wanted),
+             "%s と %s の両方がある（%s は映らない）" % (key, key[:-2], key[:-2]))
+    for body in leads + extras or [""]:
+        need(pick(wanted, body, REQUIRED), "本体の「考える」の絵（%s）が無い"
+             % "・".join(named(body, name) for name in REQUIRED))
     lengths = {len(frames) for frames in wanted.values()}
     need(len(lengths) == 1, "絵によって刻みの数が違う：%s" % sorted(lengths))
-    return wanted, variants, picture or wanted[idle][0]
+    idle = pick(wanted, (leads + [""])[0], REQUIRED)
+    return wanted, variants, leads, extras, picture or wanted[idle][0]
 
 
 # ── アニメーション SVG ────────────────────────────────
@@ -115,7 +154,9 @@ def percent(tick: int, n: int) -> str:
 
 
 FROZEN = 0   # アニメーションを外して描かれるときに見せる刻み
-LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"   # 色のクラス名
+LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+# 色のクラス名：先頭の52色は1文字，53色目からは2文字．
+CLASSES = list(LETTERS) + [a + b for a in LETTERS for b in LETTERS]
 PATH = '<path class="%s" d="%s"/>'
 LAYER = '<g class="layer%s" style="animation-name:k%d">%s</g>'
 KEYFRAMES = "@keyframes k%d{%s}"
@@ -257,9 +298,9 @@ def encode(found: Layers, n: int) -> str:
     """
     always = tuple(range(n))
     colors = sorted({color for marks in found.values() for _, color in marks})
-    need(len(colors) <= len(LETTERS),
-         "1枚の絵の色が%d色を超えた：%d色" % (len(LETTERS), len(colors)))
-    classes = dict(zip(colors, LETTERS))
+    need(len(colors) <= len(CLASSES),
+         "1枚の絵の色が%d色を超えた：%d色" % (len(CLASSES), len(colors)))
+    classes = dict(zip(colors, CLASSES))
 
     css = [".%s{stroke:%s}" % (classes[color], hexa(color))
            for color in colors]
@@ -301,26 +342,41 @@ def svg(frames: Frames) -> str:
 
 def sprites(
     out: Path, wanted: dict[str, Frames], variants: list[Variant],
+    leads: list[str], extras: list[str],
 ) -> None:
-    """絵ごとの SVG と，絵の一覧を書き出す．"""
-    written = {key + ".svg": svg(frames) for key, frames in wanted.items()}
+    """絵ごとの SVG と，絵の一覧を書き出す．個体を描き分けるなら，SVG は個体ごとの
+    下位ディレクトリに置き，一覧に個体の名前を足す．
+
+    書くのは中身が変わるファイルだけで，消すのは要らなくなったファイルと，空になった
+    ディレクトリだけである．途中で止まっても，まだ書いていない絵は前のまま残る．
+    """
     index = {
         "ticks": len(next(iter(wanted.values()))),
         "sprites": list(wanted),
         "variants": [[hexa(color) for color in variant]
                      for variant in variants],
     }
+    if leads:
+        index |= {"leads": leads, "extras": extras}
+    # 全ての絵が上限に収まってから，書き始める．
+    written = {key + ".svg": svg(frames) for key, frames in wanted.items()}
+    written["index.json"] = json.dumps(index, ensure_ascii=False, indent=2) + "\n"
 
-    # 全ての絵が上限に収まってから書き換える（途中で止まっても，前の sprites/ が残る）．
-    out.mkdir(exist_ok=True)
-    for old in out.glob("*"):
-        old.unlink()
     for name, text in written.items():
-        (out / name).write_text(text, encoding="utf-8", newline="\n")
-    (out / "index.json").write_text(
-        json.dumps(index, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8", newline="\n")
-    sizes = [f.stat().st_size for f in out.glob("*.svg")]
+        path, data = out / name, text.encode("utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.is_file() or path.read_bytes() != data:
+            path.write_bytes(data)
+    kept = {out / name for name in written}
+    for old in sorted(out.rglob("*"), reverse=True):    # 中身を，入れ物より先に
+        if old.is_dir():
+            if not any(old.iterdir()):
+                # OneDrive は配下のディレクトリを読み取り専用にし，Windows はそれを消させない．
+                old.chmod(stat.S_IWRITE)
+                old.rmdir()
+        elif old not in kept:
+            old.unlink()
+    sizes = [f.stat().st_size for f in out.rglob("*.svg")]
     print("sprites: %d 枚，計 %d KB，最大 %d KB"
           % (len(sizes), sum(sizes) // 1024, max(sizes) // 1024))
 
@@ -382,31 +438,34 @@ def sheet(
     print("%s: %d KB" % (out.name, out.stat().st_size // 1024))
 
 
-def awake(wanted: dict[str, Frames]) -> list[str]:
-    """本体の働く役割の，眠気の無い絵の名前（持っているものだけ．役割の順）．"""
-    found = [next((key for key in ("main-%s-0" % role, "main-%s" % role)
-                   if key in wanted), None) for role in WORKING]
+def awake(wanted: dict[str, Frames], body: str) -> list[str]:
+    """個体 body の本体の働く役割の，場面と眠気の無い絵のキー（持っているものだけ．役割の順）．"""
+    found = [pick(wanted, body, ["main-%s-0" % role, "main-%s" % role])
+             for role in WORKING]
     return [key for key in found if key]
 
 
-def readme_preview(out: Path, wanted: dict[str, Frames]) -> None:
-    """README に載せる GIF を書き出す：本体の働く役割を，透過の背景に1段で並べる．"""
-    tiles = [wanted[key] for key in awake(wanted)]
+def readme_preview(out: Path, wanted: dict[str, Frames], body: str) -> None:
+    """README に載せる GIF を書き出す：個体 body の本体の働く役割を，透過の背景に1段で並べる．"""
+    tiles = [wanted[key] for key in awake(wanted, body)]
     sheet(out, tiles, scale=2, cols=len(tiles), pad=8, margin=0, bg=None)
 
 
-def check_preview(out: Path, wanted: dict[str, Frames]) -> None:
+def check_preview(out: Path, wanted: dict[str, Frames], bodies: list[str]) -> None:
     """確かめ用の GIF を書き出す：全ての絵を，黒背景に6つずつ並べる．
 
-    本体の働く役割（段階0．無ければ眠気を描き分けない絵），分身の働く役割，
-    本体の眠気の段階1・2・3それぞれの働く役割，「眠る」の順．
+    個体ごとに（bodies の順），本体の働く役割（段階0．無ければ眠気を描き分けない絵），
+    分身の働く役割，本体の眠気の段階1・2・3それぞれの働く役割，「眠る」と深い眠りの順．
+    同じ役割では，場面の無い絵を先に，場面の付いた絵を場面の名前の順に並べる．
     """
-    def order(key: str) -> tuple[int, int]:
-        role = key.split("-")[1]
-        level = int(NAME.fullmatch(key)["level"] or 0)
-        line = (len(LEVELS) + 1 if role == "rest" else 1 if key.startswith("sub-")
+    def order(key: str) -> tuple[int, int, int, str]:
+        body, _, name = key.rpartition("/")
+        who, role, *more = name.split("-")
+        scene = next((part for part in more if not part.isdigit()), "")
+        level = int(more[-1]) if more and more[-1].isdigit() else 0
+        line = (len(LEVELS) + 1 if role in ("rest", "deep") else 1 if who == "sub"
                 else 1 + level if level else 0)
-        return line, ROLES.index(role)
+        return bodies.index(body), line, (ROLES + ["deep"]).index(role), scene
 
     tiles = [wanted[key] for key in sorted(wanted, key=order)]
     sheet(out, tiles, scale=4, cols=len(WORKING), pad=3, margin=3,
@@ -417,9 +476,10 @@ if __name__ == "__main__":
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     character = Path(sys.argv[1]).resolve()
-    wanted, variants, picture = load(character / "art")
-    sprites(character / "sprites", wanted, variants)
+    wanted, variants, leads, extras, picture = load(character / "art")
+    bodies = leads + extras or [""]      # 個体の順（描き分けなければ，名の無い1つ）
+    sprites(character / "sprites", wanted, variants, leads, extras)
     icon(character / ".claude-plugin" / "icon.png", picture)
-    readme_preview(character / "preview.gif", wanted)
+    readme_preview(character / "preview.gif", wanted, bodies[0])
     if len(sys.argv) > 2:
-        check_preview(Path(sys.argv[2]), wanted)
+        check_preview(Path(sys.argv[2]), wanted, bodies)

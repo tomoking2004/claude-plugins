@@ -47,6 +47,8 @@ const born = (id: string, now: number, label = ''): Actor => ({
   isIdle: false,
   isDone: false,
   seen: now,
+  individual: '',
+  lot: 0,
 })
 
 export const EMPTY: Cast = { actors: [born(MAIN, 0)], sleepiness: 0 }
@@ -197,19 +199,37 @@ export const lined = (cast: Cast): Actor[] => {
 export const ranked = (cast: Cast): Actor[] =>
   [0, 1, 2, 3].flatMap(rank => cast.actors.filter(actor => rankOf(cast, actor) === rank))
 
+/** 演者の絵の出し方：動かす（`moving`），刻み0の止め絵で出す（`still`），省く（`omitted`）． */
+export type Fit = 'moving' | 'still' | 'omitted'
+
 /**
- * 絵の大きさの合計を `room` に収めるよう，パネルに出す演者を選ぶ．`sizes` は，絵を先に取る順に並べた
- * 演者ごとの絵の大きさで，絵の無い演者は undefined．返すのは，演者ごとの，出すかどうか．
- * 先の演者から順に，残りに入る絵を出す．入らない絵を，小さい絵では代えない．
+ * 絵の大きさの合計を `room` に，動かす絵の数を `limit` に収めるよう，演者ごとの絵の出し方を決める．
+ * `sizes` は，絵を先に取る順に並べた演者ごとの，動く絵と止め絵の大きさで，絵の無い演者は undefined．
+ * まず，先の演者から順に，残りに入るだけ止め絵を置く（なるべく誰も省かない）．止め絵も入らない演者は省く．
+ * 次に，先の演者から順に，残りに入る絵を，`limit` 体まで動く絵に替える．
  */
-export const fitted = (sizes: (number | undefined)[], room: number): boolean[] => {
+export const fitted = (
+  sizes: ({ moving: number; still: number } | undefined)[],
+  room: number,
+  limit: number,
+): Fit[] => {
   let left = room
+  const fits = sizes.map((size): Fit => {
+    if (size === undefined || size.still > left) return 'omitted'
+    left -= size.still
 
-  return sizes.map(size => {
-    if (size === undefined || size > left) return false
-    left -= size
+    return 'still'
+  })
+  let free = limit
 
-    return true
+  return fits.map((fit, i) => {
+    const size = sizes[i]
+    if (fit === 'omitted' || size === undefined || free <= 0) return fit
+    if (size.moving - size.still > left) return fit
+    left -= size.moving - size.still
+    free -= 1
+
+    return 'moving'
   })
 }
 
@@ -275,19 +295,118 @@ export const untilNextMinute = (cache: Cache, now: number): number | undefined =
 }
 
 /**
- * 絵の名前（拡張子を除く）の候補．先のものほど望ましく，キャラクターが持つ最初の絵を使う．
- * 分身の絵が無ければ本体の絵で，眠気の段階の絵が無ければ段階0の絵か描き分けない絵で，役割の絵が無ければ
- * 「考える」の絵で代える．眠気は本体だけが持つ．
+ * 役割の場面の名前（名前順．場面の付かない絵は空の名前で，先頭）．`owned` が持つ絵の名前から読む．
+ * 数えるのは，眠気の無い演者に出せる絵（分身の絵・本体の段階0の絵・描き分けない絵）がある場面だけ．
  */
-export const spritesOf = (cast: Cast, actor: Actor): string[] => {
+const scenesOf = (owned: readonly string[], role: Role, isMain: boolean): string[] => {
+  const named = new RegExp(`^(?:main${isMain ? '' : '|sub'})-${role}(?:-([a-z]+))?(?:-0)?$`)
+
+  return [...new Set(owned.flatMap(name => named.exec(name)?.slice(1, 2) ?? []))]
+    .map(scene => scene ?? '')
+    .sort()
+}
+
+/**
+ * 演者に出す絵の名前（拡張子を除く）．`owned` は，演者の個体（個体が無ければキャラクター）が持つ絵の名前．
+ * 役割の場面を，演者のくじで同じ確率に1つ選ぶ．選んだ場面の中で，分身の絵が無ければ本体の絵で，
+ * 眠気の段階の絵が無ければ段階0の絵か描き分けない絵で代える．役割の絵が無ければ「考える」の絵で代える．
+ * 眠気は本体だけが持つ．深い眠り（`isDeep`）の間，眠る演者には深い眠りの絵を出し，無ければ眠る絵で代える．
+ * 出せる絵が無ければ undefined．
+ */
+export const pictured = (
+  cast: Cast,
+  actor: Actor,
+  owned: readonly string[],
+  isDeep: boolean,
+): string | undefined => {
   const isMain = actor.id === MAIN
   const level = isMain ? cast.sleepiness : 0
-  const of = (role: Role) => [
-    ...(isMain ? [] : [`sub-${role}`]),
-    `main-${role}-${level}`,
-    `main-${role}-0`,
-    `main-${role}`,
-  ]
+  const role = shown(cast, actor)
+  const of = (played: Role): string[] => {
+    const scenes = scenesOf(owned, played, isMain)
+    const scene = scenes[Math.min(scenes.length - 1, Math.floor(actor.lot * scenes.length))]
+    if (scene === undefined) return []
+    const stem = scene === '' ? played : `${played}-${scene}`
 
-  return [...new Set([...of(shown(cast, actor)), ...of('think')])]
+    return [...(isMain ? [] : [`sub-${stem}`]), `main-${stem}-${level}`, `main-${stem}-0`, `main-${stem}`]
+  }
+  const deep = role === 'rest' && isDeep ? [...(isMain ? [] : ['sub-deep']), 'main-deep'] : []
+
+  return [...deep, ...of(role), ...of('think')].find(name => owned.includes(name))
+}
+
+/** キャラクターの個体．`leads` は本体になれる個体，`extras` はそれ以外．個体を持たなければ，どちらも空． */
+export type Troupe = { leads: readonly string[]; extras: readonly string[] }
+
+/** 0以上1未満の乱数を返す関数． */
+export type Draw = () => number
+
+const picked = <T>(items: readonly T[], draw: Draw): T | undefined =>
+  items[Math.min(items.length - 1, Math.floor(draw() * items.length))]
+
+/** `names` のうち，`held` に最も少ないもの（同じ数なら，先に並ぶもの）． */
+const rarest = (names: readonly string[], held: readonly string[]): string | undefined => {
+  const count = (name: string) => held.filter(other => other === name).length
+
+  return names.reduce<string | undefined>(
+    (best, name) => (best === undefined || count(name) < count(best) ? name : best),
+    undefined,
+  )
+}
+
+/**
+ * 個体をまだ持たない演者に，個体を付ける．持つ個体がこのキャラクターのものでない演者と，本体になれない個体を
+ * 持つ本体にも，付け直す．列にいない `leads` からランダムに取り，出払っていれば，`extras` のうち列に最も
+ * 少ないものを，並び順に取る（`extras` が無ければ `leads` から同じように取る）．既に付いた個体は変えない．
+ */
+export const enrolled = (cast: Cast, troupe: Troupe, draw: Draw): Cast => {
+  const known = [...troupe.leads, ...troupe.extras]
+  const isKept = (actor: Actor) =>
+    (actor.id === MAIN ? troupe.leads : known).includes(actor.individual)
+  const held = cast.actors.filter(isKept).map(actor => actor.individual)
+  const actors = cast.actors.map(actor => {
+    if (isKept(actor)) return actor
+    const individual =
+      picked(troupe.leads.filter(name => !held.includes(name)), draw) ??
+      rarest(troupe.extras.length > 0 ? troupe.extras : troupe.leads, held) ??
+      ''
+    held.push(individual)
+
+    return individual === actor.individual ? actor : { ...actor, individual }
+  })
+
+  return actors.every((actor, i) => actor === cast.actors[i]) ? cast : { ...cast, actors }
+}
+
+/** 映すキャラクターが替わった：全員の個体を外す（付け直すのは `enrolled`）． */
+export const released = (cast: Cast): Cast => ({
+  ...cast,
+  actors: cast.actors.map(actor => (actor.individual === '' ? actor : { ...actor, individual: '' })),
+})
+
+/**
+ * ユーザーが次の依頼を送った：本体を，別の個体へ替える．いまの個体と，列にいる分身の個体を除いた `leads` から
+ * ランダムに選ぶ．空きが無ければ替えない．終えた分身を列から外したあと（`tidied`）に呼ぶ．
+ */
+export const swapped = (cast: Cast, troupe: Troupe, draw: Draw): Cast => {
+  const held = cast.actors.map(actor => actor.individual)
+  const individual = picked(troupe.leads.filter(name => !held.includes(name)), draw)
+
+  return individual === undefined ? cast : altered(cast, MAIN, actor => ({ ...actor, individual }))
+}
+
+/**
+ * 状態が `was` から `next` へ進んだ：画面に出す役割が替わった演者と，新しく加わった演者の，場面のくじを引き直す．
+ * 役割が続く間は引き直さないので，眠気の段階が変わっても場面は変わらない．
+ */
+export const staged = (was: Cast, next: Cast, draw: Draw): Cast => {
+  const actors = next.actors.map(actor => {
+    const before = was.actors.find(other => other.id === actor.id)
+
+    return before !== undefined && shown(was, before) === shown(next, actor)
+      ? actor
+      : { ...actor, lot: draw() }
+  })
+
+  return actors.every((actor, i) => actor === next.actors[i]) ? next : { ...next, actors }
 }

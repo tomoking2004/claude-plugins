@@ -37,10 +37,13 @@ const ROOM = 250_000
 // 動かして描く絵の数の上限．VS Code が1つのプラグインの絵を同時に動かすのは6枚までで，
 // 先に動き始めた絵が枠を持ち続ける．
 const MOVING = 6
-/** 絵が入らず省いた演者がいるときに，パネルの下に書く断り． */
+/** 止め絵も入らず省いた演者がいるときに，パネルの下に書く断り． */
 const OMITTED = (count: number) =>
   `ほか${count}体は，この画面が一度に描ける量を超えるので，省いている．`
-// 絵を動かす CSS の宣言（`tools/build.py` が書く形）．除くと，絵は刻み0の姿で止まる．
+// 止め絵を作るのに，絵から落とすもの（`tools/build.py` が書く形）：刻み0に見せない層，キーフレーム，
+// 絵を動かす CSS の宣言．
+const HIDDEN = /<g class="layer off"[^>]*>.*?<\/g>/g
+const KEYFRAMES = /@keyframes k\d+\{(?:[^{}]*\{[^{}]*\})*\}/g
 const ANIMATION = /animation-[a-z-]+:[^;}"]*;?/g
 const UNIT_PX = 7 // 絵の下の一言で，半角1字が取る幅の目安
 const TERMINAL_WIDTH = 80 // 端末で，一言を切る幅
@@ -59,7 +62,7 @@ const ENDED = ['completed', 'failed', 'killed']
 // 文字列は，前の版が残した名前を読めるよう変えない．
 const CHOSEN = 'lead'
 
-const state = atom({ plugin: 'theater', key: 'cast' } as const, cast.EMPTY, { shape: 'cast-1' })
+const state = atom({ plugin: 'theater', key: 'cast' } as const, cast.EMPTY, { shape: 'cast-2' })
 // 本体の要求が，プロンプトのキャッシュを最後に保った時刻と寿命．まだ分からなければ null．
 const cache = atom({ plugin: 'theater', key: 'cache' } as const, null, { shape: 'cache-1' })
 
@@ -105,10 +108,14 @@ const theaterOf = (engine: {
 type Index = {
   /** アニメーション1周の刻みの数． */
   ticks: number
-  /** 持っている絵の名前（拡張子を除く）． */
+  /** 持っている絵の名前（拡張子を除く）．個体を持つキャラクターでは `<個体>/<絵の名前>`． */
   sprites: string[]
-  /** 個体ごとに置き換える色の組．先頭の組が，絵に描かれた元の色． */
+  /** 分身ごとに置き換える色の組．先頭の組が，絵に描かれた元の色． */
   variants: string[][]
+  /** 本体になれる個体の名前．個体を持たないキャラクターには無い． */
+  leads?: string[]
+  /** 本体になれない個体の名前． */
+  extras?: string[]
 }
 
 const files = new Map<string, string>()
@@ -123,7 +130,33 @@ const load = async ($: EngineInterface, character: Character, name: string): Pro
   return text
 }
 
-/** 分身の絵に，個体ごとの差を付ける：動きの位相と色を変える．本体の絵は変えない． */
+const indexOf = async ($: EngineInterface, character: Character): Promise<Index> =>
+  JSON.parse(await load($, character, 'index.json')) as Index
+
+const NOBODY: cast.Troupe = { leads: [], extras: [] }
+
+/** いま映すキャラクターの個体．キャラクターがいないか，一覧を読めなければ，個体は無い． */
+const troupeOf = async ($: EngineInterface): Promise<cast.Troupe> => {
+  const character = lead()
+  if (character === undefined) return NOBODY
+  const index = await indexOf($, character).catch(() => undefined)
+
+  return { leads: index?.leads ?? [], extras: index?.extras ?? [] }
+}
+
+const stills = new Map<string, string>()
+
+/** 絵の，刻み0の止め絵．刻み0に見せない層とキーフレームを落として作るので，動く絵よりずっと小さい． */
+const stillOf = (svg: string): string => {
+  const cached = stills.get(svg)
+  if (cached !== undefined) return cached
+  const still = svg.replace(HIDDEN, '').replace(KEYFRAMES, '').replace(ANIMATION, '')
+  stills.set(svg, still)
+
+  return still
+}
+
+/** 分身の絵に，分身ごとの差を付ける：動きの位相と色を変える．本体の絵は変えない． */
 const varied = (svg: string, index: Index, id: string): string => {
   if (id === cast.MAIN) return svg
 
@@ -171,67 +204,99 @@ const movable = async (
 }
 
 /**
- * 演者ごとの SVG．演者の絵は，候補（`cast.spritesOf`）のうち，キャラクターが持つ最初のもの．
- * 上限のある画面（`isCapped`）では，絵を先に取る順（`cast.ranked`）で先の演者から，絵の大きさの合計が
- * `ROOM` に収まるだけ絵を出し，入らない演者は省く．その画面で動かすのは，絵を出す演者のうち，その順で先の
- * `MOVING` 体までで，残りは止めて描く．
+ * 演者ごとの SVG．演者の絵は，その個体が持つ絵から選ぶ（`cast.pictured`）．
+ * 上限のある画面（`isCapped`）では，絵を先に取る順（`cast.ranked`）で先の演者から，`MOVING` 体までを，
+ * 絵の大きさの合計が `ROOM` に収まるだけ動かし，残りは同じ絵の刻み0の止め絵で出す．止め絵も入らない演者は省く．
  */
 const sprites = async (
   $: EngineInterface,
   character: Character,
   current: Cast,
   isCapped: boolean,
+  isDeep: boolean,
 ): Promise<Map<string, string>> => {
-  const index = JSON.parse(await load($, character, 'index.json')) as Index
+  const index = await indexOf($, character)
+  const leads = index.leads ?? []
+  const known = [...leads, ...(index.extras ?? [])]
   const order = cast.ranked(current)
   const pictures = await Promise.all(
-    order.map(actor => {
-      const name = cast.spritesOf(current, actor).find(of => index.sprites.includes(of))
+    order.map(async actor => {
+      // 個体がまだ付いていない演者は，先頭の個体で描く．
+      const individual = known.includes(actor.individual) ? actor.individual : leads[0]
+      const folder = individual === undefined ? '' : `${individual}/`
+      const owned = index.sprites
+        .filter(name => name.startsWith(folder))
+        .map(name => name.slice(folder.length))
+      const name = cast.pictured(current, actor, owned, isDeep)
+      if (name === undefined) return undefined
+      const moving = await load($, character, `${folder}${name}.svg`)
 
-      return name === undefined ? undefined : load($, character, `${name}.svg`)
+      // 止め絵は，上限のある画面でだけ要る．
+      return { moving, still: isCapped ? stillOf(moving) : moving }
     }),
   )
   const fits = cast.fitted(
-    pictures.map(svg => svg?.length),
+    pictures.map(picture =>
+      picture === undefined
+        ? undefined
+        : { moving: picture.moving.length, still: picture.still.length },
+    ),
     isCapped ? ROOM : Infinity,
+    isCapped ? MOVING : Infinity,
   )
-  const drawn = new Map<string, string>()
-  order.forEach((actor, i) => {
-    const svg = pictures[i]
-    if (svg === undefined || fits[i] !== true) return
-    drawn.set(actor.id, varied(svg, index, actor.id))
-  })
-  if (!isCapped) return drawn
+  const placed = order.flatMap((actor, i) => {
+    const picture = pictures[i]
 
+    return picture === undefined || fits[i] === 'omitted'
+      ? []
+      : [{ id: actor.id, picture, isMoving: fits[i] === 'moving' }]
+  })
   // 位置は，パネルに置く絵の並びで数える．省いた演者は絵を置かないので，数えない．
   const places = cast
     .lined(current)
     .map(actor => actor.id)
-    .filter(id => drawn.has(id))
-  const wanted = new Set([...drawn.keys()].slice(0, MOVING).map(id => places.indexOf(id)))
-  const moving = await movable($, wanted, places.length)
-  for (const [id, svg] of drawn) {
-    if (!moving.has(places.indexOf(id))) drawn.set(id, svg.replace(ANIMATION, ''))
-  }
+    .filter(id => placed.some(actor => actor.id === id))
+  const wanted = new Set(
+    placed.filter(actor => actor.isMoving).map(actor => places.indexOf(actor.id)),
+  )
+  const moving = isCapped ? await movable($, wanted, places.length) : wanted
 
-  return drawn
+  return new Map(
+    placed.map(({ id, picture }) => [
+      id,
+      varied(moving.has(places.indexOf(id)) ? picture.moving : picture.still, index, id),
+    ]),
+  )
 }
 
 // ── 状態の書き換え ───────────────────────────────────
 
 let timer: Timer | undefined
 
-/** 状態を書き換える．状態が変わらないなら書かない（書けばパネルの描き直しが走る）． */
+/** 状態を進める関数が受け取る，くじの道具：いま映すキャラクターの個体と，乱数． */
+type Lots = { troupe: cast.Troupe; draw: cast.Draw }
+
+/**
+ * 状態を書き換える．状態が変わらないなら書かない（書けばパネルの描き直しが走る）．
+ * 進めたあと，個体の無い演者に個体を付け，画面に出す役割が替わった演者の場面を選び直す．
+ */
 const change = async (
   $: EngineInterface,
-  step: (was: Cast, now: number) => Cast,
+  step: (was: Cast, now: number, lots: Lots) => Cast,
 ): Promise<void> => {
   const now = await $.clock.now()
-  const before = await read($, state)
-  const after = step(before, now)
-  if (JSON.stringify(after) !== JSON.stringify(before)) {
-    await update($, state, was => step(was, now))
+  const lots = { troupe: await troupeOf($), rolls: [] as number[] }
+  // `advance` は2度呼ばれうるので，乱数は引いた順に控え，同じ状態からは同じ状態へ進める．
+  const advance = (was: Cast): Cast => {
+    let drawn = 0
+    const draw = () => (lots.rolls[drawn++] ??= Math.random())
+    const stepped = step(was, now, { troupe: lots.troupe, draw })
+
+    return cast.staged(was, cast.enrolled(stepped, lots.troupe, draw), draw)
   }
+  const before = await read($, state)
+  const after = advance(before)
+  if (JSON.stringify(after) !== JSON.stringify(before)) await update($, state, advance)
 
   // 控えた役割があれば，切り替えてよい時刻にもう一度見る．
   const ms = cast.untilFlush(after, now)
@@ -331,17 +396,17 @@ type Finished = { agent_id?: string; tool_name: string; tool_use_id: string }
 const settle = ($: EngineInterface, e: Finished) =>
   change($, was => cast.answered(was, e.agent_id ?? cast.MAIN, e.tool_name, e.tool_use_id))
 
-/** 眠りの深さの1行：キャッシュが切れるまでの残り．切れたら「深く眠っている．」． */
+/** 眠りの深さの1行：キャッシュが切れるまでの残り（分）．切れたら（0なら）「深く眠っている．」． */
 const DEPTH = (minutes: number) =>
   minutes > 0 ? `深く眠るまで，あと${minutes}分．` : '深く眠っている．'
 
 let countdown: Timer | undefined
 
 /**
- * 本体が眠る間に，パネルの下に書く眠りの深さの1行．眠っていないか，キャッシュの寿命が分からなければ undefined．
- * 残りの分が変わる時刻に，描き直しを仕込む．
+ * 本体が眠る間の，キャッシュが切れるまでの残り（分．切れていれば0）．眠っていないか，キャッシュの寿命が
+ * 分からなければ undefined．残りの分が変わる時刻に，描き直しを仕込む．
  */
-const sleepDepth = async ($: EngineInterface, current: Cast): Promise<string | undefined> => {
+const sleepDepth = async ($: EngineInterface, current: Cast): Promise<number | undefined> => {
   countdown?.cancel()
   countdown = undefined
   const main = current.actors.find(actor => actor.id === cast.MAIN)
@@ -355,7 +420,7 @@ const sleepDepth = async ($: EngineInterface, current: Cast): Promise<string | u
   const ms = cast.untilNextMinute(kept, now)
   if (ms !== undefined) countdown = $.clock.after(ms, () => void $.ui.invalidate('ui.render'))
 
-  return DEPTH(cast.minutesLeft(kept, now))
+  return cast.minutesLeft(kept, now)
 }
 
 /** パネルを開く．キャラクターがまだ加わっていなければ，開かない（加わったときに開く）． */
@@ -387,7 +452,12 @@ export const register: Register = on => {
     isAuto = e.surface !== 'terminal'
     if (isAuto) void open($)
 
-    return next(e)
+    // 演者に個体を付ける．キャラクターが加わるのは，ほかのプラグインがセッションの開始を拾うときなので，
+    // それを待ってから付ける（名詞の中と描画の中では，状態を書けない）．
+    const started = await next(e)
+    await change($, was => was)
+
+    return started
   })
 
   on('session.attach', ($, e, next) => {
@@ -401,8 +471,11 @@ export const register: Register = on => {
     const character = characters.get(e.command)
     if (character === undefined) return next(e)
 
+    const before = lead()
     chosen = character.name
     await $.store.set(CHOSEN, character.name)
+    // 映すキャラクターが替わったら，個体の割り当てをやり直す．
+    if (character !== before) await change($, cast.released)
     const opened = await $.ui.open(paneOf(character))
     $.ui.invalidate('ui.render')
     // 開いても，描く画面が無いときなどは置かれない．置かれなかったら，その理由を伝える．
@@ -481,16 +554,17 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // ユーザーが次の依頼を送った：終えた分身を片づけ，本体の一言をこの依頼のものに付け替える．
-  // 完了の知らせなど，機械が入れた番では何もしない．
+  // ユーザーが次の依頼を送った：終えた分身を片づけ，本体を別の個体へ替え，本体の一言をこの依頼のものに
+  // 付け替える．完了の知らせなど，機械が入れた番では何もしない．
   on('prompt.submit', async ($, e, next) => {
     if (e.isMeta !== true && FROM_USER.includes(e.origin.kind)) {
-      await change($, cast.tidied)
-      // 依頼の受け付けを待たせないよう，一言はあとから付ける．スラッシュコマンドの入力からは付けない．
-      // 映すキャラクターがいなければ，付けない．
-      if (e.command === undefined && lead() !== undefined) {
-        $.clock.after(0, () => void relabel($, e.text))
-      }
+      // スラッシュコマンドの入力では，本体を替えず，一言も付けない．映すキャラクターがいなければ，付けない．
+      const isRequest = e.command === undefined && lead() !== undefined
+      await change($, (was, _, { troupe, draw }) =>
+        isRequest ? cast.swapped(cast.tidied(was), troupe, draw) : cast.tidied(was),
+      )
+      // 依頼の受け付けを待たせないよう，一言はあとから付ける．
+      if (isRequest) $.clock.after(0, () => void relabel($, e.text))
     }
 
     return next(e)
@@ -546,7 +620,9 @@ export const register: Register = on => {
     const actors = character === undefined ? [] : cast.lined(current)
     const alt = (actor: Actor) =>
       `${actor.id === cast.MAIN ? '本体' : '分身'}：${ROLE_NAME[cast.shown(current, actor)]}`
-    const depth = character === undefined ? undefined : await sleepDepth($, current)
+    // 眠りの深さの行が「深く眠っている．」になるのと同じ描画で，眠る演者の絵も深い眠りの絵に替える．
+    const minutes = character === undefined ? undefined : await sleepDepth($, current)
+    const depth = minutes === undefined ? undefined : DEPTH(minutes)
 
     // 端末は絵（SVG）を描けないので，役割と一言を文字で並べる．
     if (e.surface === 'terminal') {
@@ -568,9 +644,9 @@ export const register: Register = on => {
     const sources =
       character === undefined
         ? new Map<string, string>()
-        : await sprites($, character, current, e.surface === 'vscode')
+        : await sprites($, character, current, e.surface === 'vscode', minutes === 0)
 
-    // 絵と一言は，組で出す．絵が入らない演者は，一言ごと省く．
+    // 絵と一言は，組で出す．止め絵も入らない演者は，一言ごと省く．
     const drawn = actors.flatMap(actor => {
       const source = sources.get(actor.id)
 

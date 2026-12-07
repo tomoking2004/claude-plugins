@@ -20,6 +20,10 @@ export type TheaterActor = {
   isDone: boolean
   /** 最後に動いた時刻（書き直しは，多くて1分に1度）．終了の出来事が来なかった分身を，終えた扱いにするのに使う． */
   seen: number
+  /** 演じる個体の名前．付けたら，列にいる間は変えない（本体だけは，ユーザーの依頼のたびに替わる）．映すキャラクターが個体を持たなければ空． */
+  individual: string
+  /** 場面を選ぶくじ（0以上1未満）．画面に出す役割が替わるたびに引き直す． */
+  lot: number
 }
 
 /** パネルに映る全員と，本体の眠気の段階（0〜3）． */
@@ -28,7 +32,7 @@ export type TheaterCast = { actors: TheaterActor[]; sleepiness: number }
 /** 本体の要求がプロンプトのキャッシュを最後に保った時刻（`at`．要求を送った時刻）と，そこから保たれる長さ（`lifetime`．ms）． */
 export type TheaterCache = { at: number; lifetime: number }
 
-/** 絵を持ち寄るキャラクター．演者はみな，パネルに映すキャラクターの絵で映る． */
+/** 絵を持ち寄るキャラクター．演者はみな，パネルに映すキャラクターの絵で映る．キャラクターが個体を持てば，演者ごとに個体が付く． */
 export type TheaterCharacter = {
   /** キャラクターの名前．パネルを開くコマンドの名前（`/<name>`）にもなる． */
   name: string
