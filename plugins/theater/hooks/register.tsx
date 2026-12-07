@@ -62,7 +62,7 @@ const ENDED = ['completed', 'failed', 'killed']
 // 文字列は，前の版が残した名前を読めるよう変えない．
 const CHOSEN = 'lead'
 
-const state = atom({ plugin: 'theater', key: 'cast' } as const, cast.EMPTY, { shape: 'cast-2' })
+const state = atom({ plugin: 'theater', key: 'cast' } as const, cast.EMPTY, { shape: 'cast-3' })
 // 本体の要求が，プロンプトのキャッシュを最後に保った時刻と寿命．まだ分からなければ null．
 const cache = atom({ plugin: 'theater', key: 'cache' } as const, null, { shape: 'cache-1' })
 
@@ -112,6 +112,11 @@ type Index = {
   sprites: string[]
   /** 分身ごとに置き換える色の組．先頭の組が，絵に描かれた元の色． */
   variants: string[][]
+  /**
+   * まれな色変わり：起こる確率（`chance`）と，元の色 → 替える色（`swaps`）．`rares` を書かない版の
+   * `tools/build.py` が書き出した一覧には無い．
+   */
+  rares?: { chance: number; swaps: Record<string, string> }[]
   /** 本体になれる個体の名前．個体を持たないキャラクターには無い． */
   leads?: string[]
   /** 本体になれない個体の名前． */
@@ -156,20 +161,29 @@ const stillOf = (svg: string): string => {
   return still
 }
 
-/** 分身の絵に，分身ごとの差を付ける：動きの位相と色を変える．本体の絵は変えない． */
-const varied = (svg: string, index: Index, id: string): string => {
-  if (id === cast.MAIN) return svg
+const COLOR = /#[0-9a-f]{6}/g // 絵の中の色（`tools/build.py` が書く形）
 
-  const seed = [...id].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) >>> 0, 7)
+/**
+ * 演者の絵に，演者ごとの差を付ける．分身の絵は，分身ごとに動きの位相と色を変える．本体の絵でも分身の絵でも，
+ * 演者の色変わりのくじ（`luck`）が当たれば，元の色をまれな色変わりの色に置き換える．分身ごとの色とまれな色変わりが同じ色を
+ * 置き換えるなら，まれな色変わりが勝つ．
+ */
+const varied = (svg: string, index: Index, actor: Actor): string => {
+  const rares = index.rares ?? []
+  const rare = rares[cast.rareOf(rares.map(({ chance }) => chance), actor.luck) ?? -1]
+  const isSub = actor.id !== cast.MAIN
+  const seed = [...actor.id].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) >>> 0, 7)
   const original = index.variants[0] ?? []
   const variant = index.variants[seed % Math.max(1, index.variants.length)] ?? original
   const delay = ((seed % index.ticks) * TICK_MS) / 1000
+  const swaps = new Map([
+    ...(isSub ? original.map((color, i): [string, string] => [color, variant[i] ?? color]) : []),
+    ...Object.entries(rare?.swaps ?? {}),
+  ])
+  const timed = isSub ? svg.replace('animation-delay:0s', `animation-delay:-${delay}s`) : svg
 
-  // 色は，SVG の中に1度だけ書かれている（`tools/build.py` が CSS のクラスにまとめる）．
-  return original.reduce(
-    (out, color, i) => out.replace(color, variant[i] ?? color),
-    svg.replace('animation-delay:0s', `animation-delay:-${delay}s`),
-  )
+  // 元の色から引くので，替えた先の色が，ほかの元の色と同じでも取り違えない．
+  return swaps.size === 0 ? timed : timed.replace(COLOR, color => swaps.get(color) ?? color)
 }
 
 // VS Code で，絵を止めてから，空いた枠で別の絵を動かし始めるまでに置く間．VS Code が止める頼みを
@@ -249,22 +263,22 @@ const sprites = async (
 
     return picture === undefined || fits[i] === 'omitted'
       ? []
-      : [{ id: actor.id, picture, isMoving: fits[i] === 'moving' }]
+      : [{ actor, picture, isMoving: fits[i] === 'moving' }]
   })
   // 位置は，パネルに置く絵の並びで数える．省いた演者は絵を置かないので，数えない．
   const places = cast
     .lined(current)
     .map(actor => actor.id)
-    .filter(id => placed.some(actor => actor.id === id))
+    .filter(id => placed.some(({ actor }) => actor.id === id))
   const wanted = new Set(
-    placed.filter(actor => actor.isMoving).map(actor => places.indexOf(actor.id)),
+    placed.filter(({ isMoving }) => isMoving).map(({ actor }) => places.indexOf(actor.id)),
   )
   const moving = isCapped ? await movable($, wanted, places.length) : wanted
 
   return new Map(
-    placed.map(({ id, picture }) => [
-      id,
-      varied(moving.has(places.indexOf(id)) ? picture.moving : picture.still, index, id),
+    placed.map(({ actor, picture }) => [
+      actor.id,
+      varied(moving.has(places.indexOf(actor.id)) ? picture.moving : picture.still, index, actor),
     ]),
   )
 }
@@ -278,7 +292,7 @@ type Lots = { troupe: cast.Troupe; draw: cast.Draw }
 
 /**
  * 状態を書き換える．状態が変わらないなら書かない（書けばパネルの描き直しが走る）．
- * 進めたあと，個体の無い演者に個体を付け，画面に出す役割が替わった演者の場面を選び直す．
+ * 進めたあと，個体の無い演者に個体を付け，画面に出す役割が替わった演者の場面とまれな色変わりを選び直す．
  */
 const change = async (
   $: EngineInterface,

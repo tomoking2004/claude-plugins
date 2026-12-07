@@ -5,7 +5,8 @@
 絵の元は，キャラクターの art/ から読む．
 
 - art/draw.py があれば，それを読み込む．`sprites()` が，絵の名前 → 刻みごとの絵
-  （64×64，RGBA）を返す．`VARIANTS`（分身ごとに置き換える色の組．先頭の組が元の色）と
+  （64×64，RGBA）を返す．`VARIANTS`（分身ごとに置き換える色の組．先頭の組が元の色），
+  `RARES`（まれな色変わり．起こる確率 `chance` と，元の色 → 替える色の `swaps`）と
   `ICON`（アイコンにする絵）は，あれば使う．
   個体を描き分けるなら，`sprites()` のキーを全て <個体>/<絵の名前> にし，`LEADS`（本体に
   なれる個体）と `EXTRAS`（それ以外の個体．無くてもよい）に，個体の名前を並べる．
@@ -19,7 +20,8 @@
 - preview.gif：README に載せる，本体の働く役割を並べた1枚（透過）．必ず作り直す．
   個体を描き分けるなら，先頭の個体の絵で作る．
 - 確かめ用.gif：全ての絵を並べた1枚（黒背景）．絵を目で確かめるためのもので，
-  パスを渡したときだけ作る．
+  パスを渡したときだけ作る．まれな色変わりがあれば，1つごとに，色を置き換えた全ての絵も，
+  新しい段から続けて並べる．
 
 Pillow が要る．
 """
@@ -34,6 +36,8 @@ from PIL import Image
 
 Color = tuple[int, int, int, int]
 Variant = list[tuple[int, ...]]               # 分身ごとに置き換える色の組（RGB か RGBA）
+Swaps = dict[tuple[int, ...], tuple[int, ...]]   # まれな色変わり：元の色 → 替える色（RGB か RGBA）
+Rare = tuple[float, Swaps]                    # まれな色変わり：起こる確率と，色の置き換え
 Point = tuple[int, int]
 Frames = list[Image.Image]                    # 1枚の絵の，刻みごとの絵
 Cells = dict[Point, Color]                    # 1刻みの絵：(x, y) → 色
@@ -92,10 +96,23 @@ def pick(wanted: dict[str, Frames], body: str, names: list[str]) -> str | None:
                  if named(body, name) in wanted), None)
 
 
-def load(art: Path) -> tuple[dict[str, Frames], list[Variant],
+def rare(declared: object) -> Rare:
+    """draw.py が宣言したまれな色変わりの1つを確かめて，確率と色の置き換えにする．"""
+    need(isinstance(declared, dict) and set(declared) == {"chance", "swaps"},
+         "RARES の項が {\"chance\": 確率, \"swaps\": {元の色: 替える色}} の形でない")
+    chance, swaps = declared["chance"], declared["swaps"]
+    need(isinstance(chance, (int, float)) and 0 < chance <= 1,
+         "RARES の chance が，0より大きく1以下の数でない：%r" % (chance,))
+    need(isinstance(swaps, dict) and swaps, "RARES の swaps が空か，dict でない")
+    need(len({hexa(color) for color in swaps}) == len(swaps),
+         "RARES の swaps に，同じ元の色が2度ある")
+    return chance, dict(swaps)
+
+
+def load(art: Path) -> tuple[dict[str, Frames], list[Variant], list[Rare],
                              list[str], list[str], Image.Image]:
-    """絵の元を読む：絵の名前 → 刻みごとの絵，分身ごとに置き換える色の組，本体になれる
-    個体とそれ以外の個体（個体を描き分けなければ，どちらも空），アイコンにする絵．"""
+    """絵の元を読む：絵の名前 → 刻みごとの絵，分身ごとに置き換える色の組，まれな色変わり，
+    本体になれる個体とそれ以外の個体（個体を描き分けなければ，どちらも空），アイコンにする絵．"""
     script = art / "draw.py"
     if script.exists():
         sys.path.insert(0, str(art))
@@ -105,12 +122,14 @@ def load(art: Path) -> tuple[dict[str, Frames], list[Variant],
         spec.loader.exec_module(draw)
         wanted = draw.sprites()
         variants = getattr(draw, "VARIANTS", [])
+        rares = [rare(declared) for declared in getattr(draw, "RARES", [])]
         picture = getattr(draw, "ICON", None)
         leads = list(getattr(draw, "LEADS", []))
         extras = list(getattr(draw, "EXTRAS", []))
     else:
         wanted = {path.stem: ticks(path) for path in sorted(art.glob("*.gif"))}
-        variants, picture, leads, extras = [], None, [], []
+        variants, rares, picture, leads, extras = [], [], None, [], []
+    need(sum(chance for chance, _ in rares) <= 1, "RARES の chance の合計が1を超える")
 
     bodies = set()
     for key in wanted:
@@ -138,7 +157,7 @@ def load(art: Path) -> tuple[dict[str, Frames], list[Variant],
     lengths = {len(frames) for frames in wanted.values()}
     need(len(lengths) == 1, "絵によって刻みの数が違う：%s" % sorted(lengths))
     idle = pick(wanted, (leads + [""])[0], REQUIRED)
-    return wanted, variants, leads, extras, picture or wanted[idle][0]
+    return wanted, variants, rares, leads, extras, picture or wanted[idle][0]
 
 
 # ── アニメーション SVG ────────────────────────────────
@@ -342,7 +361,7 @@ def svg(frames: Frames) -> str:
 
 def sprites(
     out: Path, wanted: dict[str, Frames], variants: list[Variant],
-    leads: list[str], extras: list[str],
+    rares: list[Rare], leads: list[str], extras: list[str],
 ) -> None:
     """絵ごとの SVG と，絵の一覧を書き出す．個体を描き分けるなら，SVG は個体ごとの
     下位ディレクトリに置き，一覧に個体の名前を足す．
@@ -355,6 +374,9 @@ def sprites(
         "sprites": list(wanted),
         "variants": [[hexa(color) for color in variant]
                      for variant in variants],
+        "rares": [{"chance": chance,
+                   "swaps": {hexa(was): hexa(now) for was, now in swaps.items()}}
+                  for chance, swaps in rares],
     }
     if leads:
         index |= {"leads": leads, "extras": extras}
@@ -451,12 +473,28 @@ def readme_preview(out: Path, wanted: dict[str, Frames], body: str) -> None:
     sheet(out, tiles, scale=2, cols=len(tiles), pad=8, margin=0, bg=None)
 
 
-def check_preview(out: Path, wanted: dict[str, Frames], bodies: list[str]) -> None:
+def recolored(frames: Frames, swaps: Swaps) -> Frames:
+    """刻みごとの絵の色を，swaps のとおりに置き換える（theater がパネルでするのと同じ）．"""
+    to = {bytes(was[:3]): bytes(now[:3]) for was, now in swaps.items()}
+    done: dict[int, Image.Image] = {}       # 同じ絵が幾つもの刻みに並ぶので，1度だけ塗る
+    for im in frames:
+        if id(im) not in done:
+            rgba = im.tobytes()
+            dots = b"".join(to.get(rgba[k:k + 3], rgba[k:k + 3]) + rgba[k + 3:k + 4]
+                            for k in range(0, len(rgba), 4))
+            done[id(im)] = Image.frombytes("RGBA", im.size, dots)
+    return [done[id(im)] for im in frames]
+
+
+def check_preview(out: Path, wanted: dict[str, Frames], bodies: list[str],
+                  rares: list[Rare]) -> None:
     """確かめ用の GIF を書き出す：全ての絵を，黒背景に6つずつ並べる．
 
     個体ごとに（bodies の順），本体の働く役割（段階0．無ければ眠気を描き分けない絵），
     分身の働く役割，本体の眠気の段階1・2・3それぞれの働く役割，「眠る」と深い眠りの順．
     同じ役割では，場面の無い絵を先に，場面の付いた絵を場面の名前の順に並べる．
+    まれな色変わりがあれば，その1つごとに，色を置き換えた全ての絵を，新しい段から同じ順で
+    続けて並べる．
     """
     def order(key: str) -> tuple[int, int, int, str]:
         body, _, name = key.rpartition("/")
@@ -467,7 +505,11 @@ def check_preview(out: Path, wanted: dict[str, Frames], bodies: list[str]) -> No
                 else 1 + level if level else 0)
         return bodies.index(body), line, (ROLES + ["deep"]).index(role), scene
 
-    tiles = [wanted[key] for key in sorted(wanted, key=order)]
+    plain = [wanted[key] for key in sorted(wanted, key=order)]
+    if rares:                               # 色変わりの絵が新しい段から始まるよう，空きで埋める
+        blank = [Image.new("RGBA", (SIDE, SIDE))] * len(plain[0])
+        plain += [blank] * (-len(plain) % len(WORKING))
+    tiles = plain + [recolored(tile, swaps) for _, swaps in rares for tile in plain]
     sheet(out, tiles, scale=4, cols=len(WORKING), pad=3, margin=3,
           bg=(0, 0, 0, 255))
 
@@ -476,10 +518,10 @@ if __name__ == "__main__":
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     character = Path(sys.argv[1]).resolve()
-    wanted, variants, leads, extras, picture = load(character / "art")
+    wanted, variants, rares, leads, extras, picture = load(character / "art")
     bodies = leads + extras or [""]      # 個体の順（描き分けなければ，名の無い1つ）
-    sprites(character / "sprites", wanted, variants, leads, extras)
+    sprites(character / "sprites", wanted, variants, rares, leads, extras)
     icon(character / ".claude-plugin" / "icon.png", picture)
     readme_preview(character / "preview.gif", wanted, bodies[0])
     if len(sys.argv) > 2:
-        check_preview(Path(sys.argv[2]), wanted, bodies)
+        check_preview(Path(sys.argv[2]), wanted, bodies, rares)

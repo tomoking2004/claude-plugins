@@ -49,6 +49,7 @@ const born = (id: string, now: number, label = ''): Actor => ({
   seen: now,
   individual: '',
   lot: 0,
+  luck: 0,
 })
 
 export const EMPTY: Cast = { actors: [born(MAIN, 0)], sleepiness: 0 }
@@ -396,8 +397,20 @@ export const swapped = (cast: Cast, troupe: Troupe, draw: Draw): Cast => {
 }
 
 /**
- * 状態が `was` から `next` へ進んだ：画面に出す役割が替わった演者と，新しく加わった演者の，場面のくじを引き直す．
- * 役割が続く間は引き直さないので，眠気の段階が変わっても場面は変わらない．
+ * まれな色変わりのうち，くじ `luck`（0以上1未満）に当たるものの位置．`chances` は，色変わりごとの起こる確率
+ * （合計は1以下）．くじの上の端から順に，確率の幅ずつを色変わりに充てる．どれにも当たらなければ undefined．
+ */
+export const rareOf = (chances: readonly number[], luck: number): number | undefined => {
+  let edge = 1
+  const at = chances.findIndex(chance => luck >= (edge -= chance))
+
+  return at === -1 ? undefined : at
+}
+
+/**
+ * 状態が `was` から `next` へ進んだ：画面に出す役割が替わった演者と，新しく加わった演者の，場面のくじと
+ * まれな色変わりのくじを引き直す（場面，色変わりの順に引く）．役割が続く間は引き直さないので，眠気の段階が
+ * 変わっても，場面も色変わりも変わらない．
  */
 export const staged = (was: Cast, next: Cast, draw: Draw): Cast => {
   const actors = next.actors.map(actor => {
@@ -405,7 +418,7 @@ export const staged = (was: Cast, next: Cast, draw: Draw): Cast => {
 
     return before !== undefined && shown(was, before) === shown(next, actor)
       ? actor
-      : { ...actor, lot: draw() }
+      : { ...actor, lot: draw(), luck: draw() }
   })
 
   return actors.every((actor, i) => actor === next.actors[i]) ? next : { ...next, actors }

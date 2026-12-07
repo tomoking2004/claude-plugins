@@ -88,7 +88,19 @@ const BIRD: Plugin = {
     })
   },
 }
+// まれな色変わりを，必ず起こるものとして持つキャラクター．
+const GILT: Plugin = {
+  name: 'gilt',
+  register(on) {
+    on('session.start', async ($, e, next) => {
+      await $.theater.join({ name: 'gilt', title: 'ギルト', root: '/gilt' })
+
+      return next(e)
+    })
+  },
+}
 const ONE = { plugins: [FOX] }
+const GILDED = { plugins: [GILT] }
 const TWO = { plugins: [FOX, KIT] }
 const HEAVY = { plugins: [BIG] }
 const OVERSIZED = { plugins: [VAST] }
@@ -110,6 +122,13 @@ const INDEX = {
     variants: [['#964034'], ['#345b96']],
   },
   '/kit': { ticks: 8, sprites: ['main-think'], variants: [] },
+  // 分身ごとの色と同じ色を，まれな色変わりも置き換える．
+  '/gilt': {
+    ticks: 8,
+    sprites: ['main-think', 'main-research'],
+    variants: [['#964034'], ['#345b96']],
+    rares: [{ chance: 1, swaps: { '#964034': '#d8b242' } }],
+  },
   '/big': { ticks: 8, sprites: ['main-think', 'main-write', 'sub-write', 'sub-rest'], variants: [] },
   '/vast': { ticks: 8, sprites: ['main-think', 'sub-write'], variants: [] },
   '/solid': { ticks: 8, sprites: ['main-think'], variants: [] },
@@ -227,7 +246,7 @@ const world = (on: On, usage = { tokens: 10_000 }) => {
   on('fs.read', (_, e) => {
     const path = e.path.replaceAll('\\', '/')
     const root =
-      (['/kit', '/big', '/vast', '/solid', '/bird'] as const).find(at => path.includes(`${at}/`)) ?? '/fox'
+      (['/kit', '/gilt', '/big', '/vast', '/solid', '/bird'] as const).find(at => path.includes(`${at}/`)) ?? '/fox'
     const moving =
       root === '/big'
         ? path.includes('think')
@@ -359,6 +378,22 @@ test('分身の絵は，分身ごとに位相と色が変わる', ONE, async ($,
   expect(sub?.source).toContain('#345b96')
   expect(sub?.source).not.toContain('#964034')
   expect(main?.source).toContain('#964034')
+})
+
+test('必ず起こるまれな色変わりは，本体にも分身にも当たり，分身ごとの色に勝つ', GILDED, async ($, on) => {
+  world(on)
+  await start($)
+  await $.tool.call({ tool: 'Read', file_path: '/a' })
+  await $.classic.SubagentStart({ agent_id: 'a1', agent_type: 'general-purpose' })
+  const [main, sub] = await actors($)
+  for (const actor of [main, sub]) {
+    expect(actor?.source).toContain('#d8b242')
+    expect(actor?.source).not.toContain('#964034')
+    expect(actor?.source).not.toContain('#345b96')
+  }
+  // 色変わりは位相を変えない．分身の位相は，色変わりが当たってもずれる．
+  expect(main?.source).toContain('animation-delay:0s')
+  expect(sub?.source).not.toContain('animation-delay:0s')
 })
 
 test('分身は開始で列に加わり，終えても次の依頼まで列に残る', ONE, async ($, on) => {
@@ -1184,6 +1219,39 @@ test('場面のくじは，画面に出す役割が替わった演者と，加�
   expect(cast.staged(calling, was, () => 0.9).actors.map(actor => actor.lot)).toEqual([0.1, 0.9])
   // 加わった演者．
   expect(lots({ ...was, actors: [main, sub, { ...sub, id: 'a2', lot: 0 }] })).toEqual([0.1, 0.2, 0.9])
+})
+
+test('まれな色変わりのくじは，場面のくじと同じときに，場面の次に引き直す', () => {
+  const main = { ...cast.EMPTY.actors[0]!, lot: 0.1, luck: 0.2 }
+  const sub = { ...main, id: 'a1' }
+  const was = { actors: [main, sub], sleepiness: 0 }
+  const rolls = [0.3, 0.995, 0.4, 0.5]
+  const draw = () => rolls.shift() ?? 0
+  // 役割が替わった本体と，加わった分身が，場面，色変わりの順に引く．役割が続く分身は引かない．
+  const next = { ...was, actors: [{ ...main, role: 'watch' as const }, sub, { ...sub, id: 'a2' }] }
+  expect(cast.staged(was, next, draw).actors.map(actor => [actor.lot, actor.luck])).toEqual([
+    [0.3, 0.995],
+    [0.1, 0.2],
+    [0.4, 0.5],
+  ])
+  // 眠気の段階が変わっても引き直さない．
+  const sleepier = { ...was, sleepiness: 2 }
+  expect(cast.staged(was, sleepier, draw)).toBe(sleepier)
+})
+
+test('まれな色変わりは，くじの上の端から，確率の幅ずつに当たる', () => {
+  // 1%の色変わりは，くじが0.99以上で当たる．引き直す前のくじ（0）には当たらない．
+  expect([0, 0.5, 0.9899, 0.99, 0.999].map(luck => cast.rareOf([0.01], luck))).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    0,
+    0,
+  ])
+  // 幾つもあれば，先のものから順に幅を取る．
+  expect([0.69, 0.7, 0.89, 0.9, 0.99].map(luck => cast.rareOf([0.1, 0.2], luck))).toEqual([undefined, 1, 1, 0, 0])
+  expect(cast.rareOf([], 0.999)).toBeUndefined()
+  expect(cast.rareOf([1], 0)).toBe(0)
 })
 
 test('個体を持つキャラクターでは，演者ごとに個体が付き，本体になれる個体は重ならない', FLOCK, async ($, on) => {
