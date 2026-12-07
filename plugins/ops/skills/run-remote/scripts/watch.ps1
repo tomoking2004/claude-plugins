@@ -1,5 +1,5 @@
-﻿# 見張り役．~/claude-remote/<名前>/ の設定で claude を題名 rc-<名前> の最小化した窓の中に保ち，
-# 終われば待って起動し直す．起動役（start.ps1）が立ち上げる．
+﻿# 見張り役．~/claude-remote/<名前>/ の設定で claude を題名 rc-<名前> の隠した窓の中に保ち，
+# 終われば待って起動し直す．起動役（start.ps1）が立ち上げる．窓は setup.ps1 の show・hide で出し入れする．
 # 使い方：watch.ps1 <名前>
 # remote.log の行の形は ops の OPS.md の「ログの刻印」が定める．
 
@@ -66,7 +66,8 @@ function Invoke-Claude {
     if ($conf.PERMISSION_MODE) { $argv.AddRange([string[]]@('--permission-mode', $conf.PERMISSION_MODE)) }
     $argv.AddRange([string[]]@('--debug-file', (Join-Path $d 'debug.log')))
 
-    # 窓の題名を rc-<名前> に保つため，claude には題名を書き換えさせない．
+    # setup.ps1 が窓を題名 rc-<名前> で探すので，claude には題名を書き換えさせない．
+    # 隠して起動した窓は Windows Terminal に渡らず，素のコンソールの窓になる．
     $inner = @(
         "`$Host.UI.RawUI.WindowTitle = $(Format-Literal "rc-$Name")"
         "`$env:CLAUDE_CODE_DISABLE_TERMINAL_TITLE = '1'"
@@ -74,7 +75,7 @@ function Invoke-Claude {
         'exit $LASTEXITCODE'
     ) -join "`n"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
-    $shell = Start-Process powershell.exe -PassThru -WindowStyle Minimized -WorkingDirectory $conf.DIR `
+    $shell = Start-Process powershell.exe -PassThru -WindowStyle Hidden -WorkingDirectory $conf.DIR `
         -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
     $null = $shell.Handle  # 終了コードを後で読むために，ハンドルを今つかむ
 

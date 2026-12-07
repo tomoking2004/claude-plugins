@@ -1,10 +1,12 @@
 #!/bin/sh
 # run-remote の導入と撤去．/ops:run-remote が呼ぶ．
-# 使い方：setup.sh install | kick | uninstall | release <名前> <PID>
+# 使い方：setup.sh install | kick | uninstall | release <名前> <PID> | show <名前> | hide <名前>
 #   install    起動役と見張り役を ~/claude-remote/bin/ へ写し，起動役を OS に登録する
 #   kick       OS の仕組みを通して起動役を起こす（動いていれば何もしない）
 #   uninstall  見張り役をすべて止めて消し，登録を外して ~/claude-remote/ を消す
 #   release    <PID> のプロセスが終わるのを待ち，<名前>/stopped を消して起動役を起こす
+#   show       見張り役 <名前> の claude を覗くコマンドを示す（tmux は，人の端末からしか覗けない）
+#   hide       見張り役 <名前> の claude を覗いている端末をすべて離す
 
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/common.sh"
@@ -119,7 +121,7 @@ uninstall() {
 }
 
 usage() {
-    echo "使い方：setup.sh install | kick | uninstall | release <名前> <PID>" >&2
+    echo "使い方：setup.sh install | kick | uninstall | release <名前> <PID> | show <名前> | hide <名前>" >&2
     exit 2
 }
 
@@ -130,10 +132,30 @@ release() {
     kick
 }
 
+# 見張り役 <名前> の tmux のセッションが在るかを確かめる．無ければ断って終わる．
+session() {
+    [ -n "$1" ] || usage
+    tmux has-session -t "=rc-$1" 2> /dev/null && return
+    echo "rc-$1 のセッションが無い（claude が動いていないか，起動し直しの待ちの間である）" >&2
+    exit 1
+}
+
+show() {
+    session "$1"
+    echo "tmux attach -t rc-$1"
+}
+
+hide() {
+    session "$1"
+    tmux detach-client -s "=rc-$1"
+}
+
 case $1 in
     install) install ;;
     kick) kick ;;
     uninstall) uninstall ;;
     release) release "$2" "$3" ;;
+    show) show "$2" ;;
+    hide) hide "$2" ;;
     *) usage ;;
 esac

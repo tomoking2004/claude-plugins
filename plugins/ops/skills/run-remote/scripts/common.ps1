@@ -1,4 +1,5 @@
 ﻿# 起動役（start.ps1）・見張り役（watch.ps1）・導入（setup.ps1）が共有する決まり．
+# どの窓も人の画面に出さない：起動役と見張り役は窓を持たず，claude の窓は隠して起動する．
 # ドットで読み込んで使う．Windows PowerShell 5.1 で動く書き方に留める．
 
 $root = Join-Path $env:USERPROFILE 'claude-remote'
@@ -43,8 +44,14 @@ function Test-Running([string]$id, [string]$script) {
     [bool]($p -and $p.CommandLine -like "*$script*")
 }
 
-# 隠れた窓で PowerShell のスクリプトを立ち上げる．
-function Start-Hidden([string]$script, [string[]]$rest) {
-    $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$script`"") + $rest
-    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList $argv
+# 窓を持たずに PowerShell のスクリプトを走らせる，conhost.exe への引数．
+# powershell.exe の -WindowStyle Hidden は，既定の端末が Windows Terminal だと窓が残る．
+# 残った窓を閉じるとスクリプトも終わるので，窓を作らない conhost.exe --headless に端末の役をさせる．
+function Format-HeadlessArgument([string]$script, [string[]]$rest = @()) {
+    (@('--headless', 'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"") + $rest) -join ' '
+}
+
+# 窓を持たずに PowerShell のスクリプトを立ち上げる．
+function Start-Headless([string]$script, [string[]]$rest) {
+    Start-Process conhost.exe -WindowStyle Hidden -ArgumentList (Format-HeadlessArgument $script $rest)
 }

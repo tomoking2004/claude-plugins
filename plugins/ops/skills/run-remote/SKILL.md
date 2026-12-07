@@ -1,9 +1,9 @@
 ---
 name: run-remote
-description: 外から繋ぐマシンで Remote Control（rc）の server mode を見張り役の下に常駐させ，切れても終わっても自動で起動し直す仕組みを導入・停止・再開・撤去する．「rc を常駐させて」「rc が切れないようにして」など，rc を保つことを頼まれたとき，また「この会話を rc に引き継いで」と頼まれたときに，スキル名の指定が無くても使う．rc の状態を尋ねられただけなら /ops:check-job を使う．
+description: 外から繋ぐマシンで Remote Control（rc）の server mode を見張り役の下に常駐させ，切れても終わっても自動で起動し直す仕組みを導入・停止・再開・撤去し，その claude の窓を出し入れする．「rc を常駐させて」「rc が切れないようにして」など，rc を保つことを頼まれたとき，「rc の窓を見せて」「rc の窓を隠して」と頼まれたとき，また「この会話を rc に引き継いで」と頼まれたときに，スキル名の指定が無くても使う．rc の状態を尋ねられただけなら /ops:check-job を使う．
 ---
 
-対象：このマシンで Remote Control（以下 rc）を保つ**見張り役**の導入・停止・再開・撤去．見張り役は，覗ける端末の中で，作業ディレクトリの `claude remote-control`（server mode）か，引き継いだ会話の `claude --resume` を動かし続け，終われば待って起動し直す．server mode は直せない状態になると自分で終わるので，起動し直し一つで，切断の表示もプロセスの消失も直る．
+対象：このマシンで Remote Control（以下 rc）を保つ**見張り役**の導入・停止・再開・撤去と，その claude の窓の出し入れ．見張り役は，覗ける端末の中で，作業ディレクトリの `claude remote-control`（server mode）か，引き継いだ会話の `claude --resume` を動かし続け，終われば待って起動し直す．server mode は直せない状態になると自分で終わるので，起動し直し一つで，切断の表示もプロセスの消失も直る．
 
 **対象外**：見張り役の様子の照会（/ops:check-job が `remote.log` から答える）．ジョブの起動し直し——学習などを自動で起動し直すと，二重に走らせたりチェックポイントを上書きしたりする．ジョブは /ops:run-job が分離の形で起動し，claude の起動し直しを越えて残す．
 
@@ -31,12 +31,13 @@ description: 外から繋ぐマシンで Remote Control（rc）の server mode �
    - rc で続けたい会話は，このマシンのブラウザで claude.ai/code を開き，見張り役の server（`NAME`）を選んで作る．スマホは，できた会話を開いて続けるのに使う．VS Code や端末の `claude` で始めた会話は，見張り役の外にある（下の「ほかの入口で始めた会話」）．
    - 学習などは，その会話で /ops:run-job に分離の形で起動させる．claude が起動し直されると待ちと完了の通知は失われるが，ジョブは残り，結末は /ops:check-job がログから答える．
    - macOS・Windows・linger の無い systemd では，再起動のあとログインするまで見張り役が立ち上がらない．外から繋ぐ間は，ログインしたままにしておく（画面のロックとスリープからの復帰は差し支えない）．
-   - 覗き方：POSIX は `tmux attach -t rc-<名前>`（離れるときは Ctrl+B のあと D），Windows はタスクバーの `rc-<名前>` の窓．置き場の `README.txt` がいつでも今の状態を述べる．
+   - 覗き方：POSIX は `tmux attach -t rc-<名前>`（離れるときは Ctrl+B のあと D）．Windows は窓を隠してあるので，「rc の窓を見せて」「rc の窓を隠して」と頼む（下の「窓の出し入れ」）．置き場の `README.txt` がいつでも今の状態を述べる．
 
-## 停止・再開・撤去
+## 窓の出し入れ・停止・再開・撤去
 
 `~/claude-remote/*/` の一覧（名前・作業ディレクトリ・止まっているか）を示し，対象を選んでもらう．「すべて」も選べる．
 
+- **窓の出し入れ**：Windows は，`setup` の `show <名前>` で claude の窓を出し，`hide <名前>` で隠す．出した窓を閉じると claude は終わるが，見張り役が起動し直す．起動し直した claude の窓は，また隠れている．POSIX は，`show <名前>` が示す `tmux attach` のコマンドをユーザー自身の端末で打ってもらう．`hide <名前>` を走らせれば，その端末が離れる．
 - **停止**：`<名前>/stopped`（空のファイル）を置く．
 - **再開**：`stopped` を消し，`setup` の `kick` を走らせる．
 - **撤去**：消すもの（`<名前>/` とその中身）を示して承認を得てから，`<名前>/` を消す．
@@ -52,7 +53,7 @@ description: 外から繋ぐマシンで Remote Control（rc）の server mode �
 - **会話の引き継ぎ**：「この会話を rc に引き継いで」と頼まれたときだけ行う——どの会話が移ったかを人が把握できるよう，見張り役は自分からは引き継がない．元の会話が rc を持ったままだと再開した側は rc を取らないので，元の会話が終わってから再開させる．
   1. 会話の ID は `${CLAUDE_SESSION_ID}`，作業ディレクトリは今のディレクトリを使う．同じ `SESSION` の `<名前>/` が既に在れば作らない．この会話の claude の PID を，`claude agents --json`（OPS.md の「プロセスの列挙」）から ID で引く．
   2. `stopped` を置いた `<名前>/` を作り，`remote.env` に `KIND=resume`・`SESSION=<ID>`・`DIR` を書く．
-  3. `setup` の `release <名前> <PID>` を，この会話が終わっても残る形で起動する（POSIX は `nohup ... > /dev/null 2>&1 &`，Windows は `Start-Process -WindowStyle Hidden`）．
+  3. `setup` の `release <名前> <PID>` を，この会話が終わっても残る形で起動する（POSIX は `nohup ... > /dev/null 2>&1 &`，Windows は，起動役と同じく窓を作らない `Start-Process conhost.exe -WindowStyle Hidden -ArgumentList '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<setup.ps1 のパス>" release <名前> <PID>'`）．
   4. ユーザーに，この会話を閉じるよう伝える（VS Code ならそのタブを閉じ，端末なら claude を終える）．閉じれば見張り役が `claude --resume <ID> --remote-control` で再開し，スマホの一覧の同じ項目で続けられる．
 
 ## 置き場
@@ -81,14 +82,14 @@ description: 外から繋ぐマシンで Remote Control（rc）の server mode �
 `scripts/` に置く．POSIX は sh，Windows は PowerShell で書き，どちらも同じ契約を持つ．
 
 - **起動役**（`start`）：OS に登録するのはこれ一つだけ．下の表の時に立ち上がり，30秒ごとに `<名前>/` を数えて，止められていない見張り役を立ち上げる．同じ持ち場（`KIND=server` の `DIR`，`KIND=resume` の `SESSION`）の二つ目と，上限を超える分は立ち上げない．見張り役が一つも動いていなければ終わる．
-- **見張り役**（`watch`）：POSIX は tmux のセッション `rc-<名前>`，Windows は題名 `rc-<名前>` の最小化した窓で claude を動かす．単一起動で，5秒ごとに正の確認（`remote.env` が在り，`stopped` が無く，作業ディレクトリが在ること）をし，崩れたら claude を終わらせて止まる．作業ディレクトリが消えたときは，起動役に立ち上げ直させないよう `stopped` を置く．起動し直しの待ちは5秒から倍々に延ばし，上限は5分，10分続けて動いたら5秒へ戻す．ログは claude を起動する前に，10MB を超えていれば回して3世代残す．
-- **導入**（`setup`）：`install`（`bin/` へ写して起動役を登録する）・`kick`（OS の仕組みを通して起動役を起こす）・`uninstall`（見張り役をすべて止めて消し，登録を外して `~/claude-remote/` を消す）・`release <名前> <PID>`（その PID が終わるのを待って `stopped` を消し，起動役を起こす）．
+- **見張り役**（`watch`）：POSIX は tmux のセッション `rc-<名前>`，Windows は題名 `rc-<名前>` の隠した窓で claude を動かす（起動役と見張り役自身は窓を持たない）．単一起動で，5秒ごとに正の確認（`remote.env` が在り，`stopped` が無く，作業ディレクトリが在ること）をし，崩れたら claude を終わらせて止まる．作業ディレクトリが消えたときは，起動役に立ち上げ直させないよう `stopped` を置く．起動し直しの待ちは5秒から倍々に延ばし，上限は5分，10分続けて動いたら5秒へ戻す．ログは claude を起動する前に，10MB を超えていれば回して3世代残す．
+- **導入**（`setup`）：`install`（`bin/` へ写して起動役を登録する）・`kick`（OS の仕組みを通して起動役を起こす）・`uninstall`（見張り役をすべて止めて消し，登録を外して `~/claude-remote/` を消す）・`release <名前> <PID>`（その PID が終わるのを待って `stopped` を消し，起動役を起こす）・`show <名前>` と `hide <名前>`（Windows は claude の窓を画面に出す・隠す．POSIX は，`show` が覗くコマンドを示し，`hide` が覗いている端末を離す）．
 
 | OS | 起動役の登録 | `setup` の呼び方 |
 | --- | --- | --- |
 | Linux | systemd のユーザーサービス `claude-remote`（linger が有効なら起動時，無ければログイン時．`Restart=on-failure`）．systemd が無ければ cron の `@reboot` | `sh "${CLAUDE_SKILL_DIR}/scripts/setup.sh" <操作>` |
 | macOS | launchd の LaunchAgent `claude-remote`（ログイン時，異常終了のときだけ起こし直す） | 同上 |
-| Windows | タスクスケジューラのタスク `claude-remote`（ログオン時，ユーザーの対話の形，失敗時に再試行） | `powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_SKILL_DIR}\scripts\setup.ps1" <操作>` |
+| Windows | タスクスケジューラのタスク `claude-remote`（ログオン時，ユーザーの対話の形） | `powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_SKILL_DIR}\scripts\setup.ps1" <操作>` |
 
 ## 自己点検
 

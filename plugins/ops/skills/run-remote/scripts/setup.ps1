@@ -1,9 +1,11 @@
 ﻿# run-remote の導入と撤去．/ops:run-remote が呼ぶ．
-# 使い方：setup.ps1 install | kick | uninstall | release <名前> <PID>
+# 使い方：setup.ps1 install | kick | uninstall | release <名前> <PID> | show <名前> | hide <名前>
 #   install    起動役と見張り役を ~\claude-remote\bin\ へ写し，起動役をタスクスケジューラに登録する
 #   kick       タスクスケジューラを通して起動役を起こす（動いていれば何もしない）
 #   uninstall  見張り役をすべて止めて消し，登録を外して ~\claude-remote\ を消す
 #   release    <PID> のプロセスが終わるのを待ち，<名前>\stopped を消して起動役を起こす
+#   show       見張り役 <名前> の claude の窓を画面に出す
+#   hide       見張り役 <名前> の claude の窓を隠す
 
 param([string]$Action, [string]$Name, [int]$ProcessId)
 
@@ -13,7 +15,7 @@ param([string]$Action, [string]$Name, [int]$ProcessId)
 $ErrorActionPreference = 'Stop'
 
 function Exit-Usage {
-    [Console]::Error.WriteLine('使い方：setup.ps1 install | kick | uninstall | release <名前> <PID>')
+    [Console]::Error.WriteLine('使い方：setup.ps1 install | kick | uninstall | release <名前> <PID> | show <名前> | hide <名前>')
     exit 2
 }
 
@@ -22,16 +24,14 @@ function Install-Remote {
     foreach ($f in 'common.ps1', 'start.ps1', 'watch.ps1') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination (Join-Path $bin $f) -Force
     }
-    # 見張り役の窓を人の画面に出すため，ログオン時に，そのユーザーの対話の形で走らせる．
+    # claude の窓を人の画面に出せるよう，ログオン時に，そのユーザーの対話の形で走らせる．
     # 再起動のあとは，ログオンするまで立ち上がらない．
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
-        -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $bin 'start.ps1')`""
+    $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument (Format-HeadlessArgument (Join-Path $bin 'start.ps1'))
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-        -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable `
-        -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+        -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable
     Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Principal $principal `
         -Settings $settings -Description 'Claude Code Remote Control starter (see %USERPROFILE%\claude-remote\README.txt)' -Force | Out-Null
 }
@@ -56,9 +56,10 @@ function Uninstall-Remote {
         # 標準エラーは cmd の中で標準出力へ合わせて捨てる（PowerShell 5.1 は，Stop の下で native の標準エラーを例外にする）．
         if (Test-Running $id 'watch.ps1') { $null = & cmd.exe /c "taskkill.exe /T /F /PID $id 2>&1" }
     }
-    $registered = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
-    if ($registered) {
-        if ($registered.State -eq 'Running') { Stop-ScheduledTask -TaskName $task }
+    # タスクを止めても終わるのは conhost.exe だけなので，起動役は PID で終わらせる．
+    $starterId = Read-Text (Join-Path $bin 'start.pid')
+    if (Test-Running $starterId 'start.ps1') { $null = & cmd.exe /c "taskkill.exe /F /PID $starterId 2>&1" }
+    if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $task -Confirm:$false
     }
     Remove-Item -LiteralPath $root -Recurse -Force
@@ -71,10 +72,33 @@ function Undo-Stop {
     Start-Remote
 }
 
+# 見張り役 <名前> の claude の窓を出すか隠す．窓は題名 rc-<名前> の素のコンソールで，隠れていても見つかる．
+function Set-Window([bool]$shown) {
+    if (-not $Name) { Exit-Usage }
+    $user32 = Add-Type -Namespace ClaudeRemote -Name User32 -PassThru -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string kind, string title);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+'@
+    $window = $user32::FindWindow('ConsoleWindowClass', "rc-$Name")
+    if ($window -eq [IntPtr]::Zero) {
+        [Console]::Error.WriteLine("rc-$Name の窓が無い（claude が動いていないか，起動し直しの待ちの間である）")
+        exit 1
+    }
+    if ($shown) {
+        $null = $user32::ShowWindow($window, 9)  # SW_RESTORE
+        $null = $user32::SetForegroundWindow($window)
+    } else {
+        $null = $user32::ShowWindow($window, 0)  # SW_HIDE
+    }
+}
+
 switch ($Action) {
     'install' { Install-Remote }
     'kick' { Start-Remote }
     'uninstall' { Uninstall-Remote }
     'release' { Undo-Stop }
+    'show' { Set-Window $true }
+    'hide' { Set-Window $false }
     default { Exit-Usage }
 }

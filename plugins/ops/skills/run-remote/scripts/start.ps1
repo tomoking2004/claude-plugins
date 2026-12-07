@@ -16,7 +16,7 @@ function Format-Readme([string[]]$rows) {
         'claude-remote'
         ''
         'Claude Code の Remote Control を保つ見張り役の置き場．見張り役は，作業ディレクトリで'
-        'claude remote-control（引き継いだ会話なら claude --resume）を最小化した窓の中で動かし続け，'
+        'claude remote-control（引き継いだ会話なら claude --resume）を隠した窓の中で動かし続け，'
         '終われば待って起動し直す．この説明は，起動役が状態の変わるたびに書き直す．'
         ''
         '見張り役'
@@ -27,7 +27,8 @@ function Format-Readme([string[]]$rows) {
         '  ログオン時に，起動役 bin\start.ps1 を立ち上げる．再起動のあとは，ログオンするまで立ち上がらない．'
         ''
         '扱い方'
-        '  覗く        タスクバーの rc-<名前> の窓'
+        '  覗く        Claude Code に「rc の窓を見せて」と頼む．しまうときは「rc の窓を隠して」と頼む．'
+        '              窓を閉じると claude は終わるが，見張り役が起動し直す．'
         '  止める      <名前>\ に stopped という空のファイルを置く．30秒以内に止まり，ログオン時にも立ち上がらない．'
         '  再開する    Claude Code に「rc を再開して」と頼む（stopped を消すだけでも，次のログオン時に立ち上がる）．'
         '  消す        <名前>\ を消す．30秒以内に止まり，以後は立ち上がらない．'
@@ -69,7 +70,7 @@ try {
             } elseif ($count -ge $limit) {
                 $state = "待機中（数の上限 $limit に達している）"
             } else {
-                Start-Hidden (Join-Path $bin 'watch.ps1') @($folder.Name)
+                Start-Headless (Join-Path $bin 'watch.ps1') @($folder.Name)
                 $count++
                 $taken.Add($seat)
                 $state = '動作中'
