@@ -129,6 +129,9 @@ release() {
     [ -n "$1" ] && [ -n "$2" ] || usage
     while kill -0 "$2" 2> /dev/null; do sleep 5; done
     rm -f "$root/$1/stopped"
+    # 終わりかけの起動役が残っていると，起こしても無視される．終わりきるのを待って，もう一度起こす．
+    kick
+    sleep 10
     kick
 }
 

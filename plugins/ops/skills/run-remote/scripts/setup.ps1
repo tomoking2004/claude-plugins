@@ -69,6 +69,9 @@ function Undo-Stop {
     if (-not $Name -or -not $ProcessId) { Exit-Usage }
     while (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 5 }
     Remove-Item -LiteralPath (Join-Path (Join-Path $root $Name) 'stopped') -Force -ErrorAction SilentlyContinue
+    # 終わりかけの起動役が残っていると，起こしても無視される．終わりきるのを待って，もう一度起こす．
+    Start-Remote
+    Start-Sleep -Seconds 10
     Start-Remote
 }
 
