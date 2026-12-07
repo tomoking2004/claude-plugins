@@ -14,6 +14,7 @@
     { "name": "forge", "source": "./plugins/forge" },
     { "name": "theater", "source": "./plugins/theater" },
     { "name": "fox", "source": "./plugins/fox" },
+    { "name": "finch", "source": "./plugins/finch" },
     { "name": "baton", "source": "./plugins/baton" },
     { "name": "crew", "source": "./plugins/crew" },
     { "name": "ledger", "source": "./plugins/ledger" },

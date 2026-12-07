@@ -226,12 +226,12 @@ COPIES = {
 # これより短い一致は，語句の偶然の一致と見分けがつかない．
 COPY_MIN = 30
 # 写しの件数の控え．キーの語ごと書き換えた写しは照合を逃れ，件数の減りにだけ現れる．
-COPY_TOTAL = 164
+COPY_TOTAL = 165
 
 DATE = re.compile(r"(?<!\d)20\d{2}[-/年]\d{1,2}")
 # 環境語を許す配布文書．ops は環境の操作そのものを担い，commit-changes・
 # release-version と refine-docs の skill-md.md は，ツールの注入やハーネスの値を
-# 規則の対象として語る．theater と fox は Claude Code のツールとサブエージェントの働きを
+# 規則の対象として語る．theater と fox と finch は Claude Code のツールとサブエージェントの働きを
 # パネルに映すのが役目で，DESIGN.md と README がその働きを語る．
 # 他は環境に依存させない．
 ENV_EXEMPT = (
@@ -241,6 +241,8 @@ ENV_EXEMPT = (
     "plugins/capstone/skills/commit-changes/SKILL.md",
     "plugins/capstone/skills/release-version/SKILL.md",
     "plugins/refine/skills/refine-docs/skill-md.md",
+    "plugins/finch/DESIGN.md",
+    "plugins/finch/README.md",
     "plugins/fox/DESIGN.md",
     "plugins/fox/README.md",
     "plugins/theater/DESIGN.md",
@@ -252,7 +254,8 @@ ENV_WORDS = re.compile(
 )
 # Claude Code 専用のプラグイン．プラグインの最上位の bin/ が Claude への追加を止める．
 CLAUDE_CODE_ONLY = {
-    "baton", "blueprint", "capstone", "crew", "fox", "ledger", "ops", "theater",
+    "baton", "blueprint", "capstone", "crew", "finch", "fox", "ledger", "ops",
+    "theater",
 }
 # 最上位の README と docs/ の文書が名指してよいプラグイン．refine は美の基準を，
 # heal は定義の治療を，プラグインをまたいで担う．紹介は，どのプラグインも自分の

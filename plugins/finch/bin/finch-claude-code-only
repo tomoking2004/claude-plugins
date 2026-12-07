@@ -1,0 +1,3 @@
+#!/bin/sh
+# プラグインの最上位に bin/ があると，Claude はそのプラグインを追加できない．finch は Claude Code のパネルに映す絵を持ち寄るのが役目なので，このファイルで Claude Code 専用にする．
+echo "finch は Claude Code 専用である．"
