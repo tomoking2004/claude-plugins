@@ -17,18 +17,20 @@ description: 外から繋ぐマシンで Remote Control（rc）の server mode �
    - `~/claude-remote/*/remote.env` を読み，同じ `DIR` の `KIND=server` が既に在れば，新たに作らずそれを使う．見張り役の数が上限（下の「置き場」の `bin/limit`）に達していれば断り，止めるか消すものを選んでもらう．
    - POSIX では tmux（3.0 以上）が在るか．無ければ入れるかを問う．
 2. **初回の承認をユーザーに済ませてもらう**：`Enable Remote Control?` と `Trust <dir>?` は，端末が無いと答えられずに終わる．ユーザー自身の端末で，作業ディレクトリに入って `claude remote-control` を一度起動し，自分で答えて，繋がったら Ctrl+C で終えてもらう．Claude が代わりに `y` を送らない——何を許すかはユーザーが決めることである．
-3. **設定を決める**：下の「置き場」から `<名前>` と `remote.env` の表の既定を示し，変えるものだけを問う．`PERMISSION_MODE` はユーザーが選んだときだけ書き，承認なしに緩いモードを選ばない．自動接続（下の「ほかの入口で始めた会話」）を有効にするかも問う．
+3. **設定を決める**：下の「置き場」から `<名前>` と `remote.env` の表の既定を示し，変えるものだけを問う．`SPAWN` は必ず決めて書く——空のままだと，保存済みの選択の無いフォルダでは claude が選択を問うて待つおそれがあり，見張り役の下では誰も答えられない．`PERMISSION_MODE` はユーザーが選んだときだけ書き，承認なしに緩いモードを選ばない．自動接続（下の「ほかの入口で始めた会話」）を有効にするかも問う．
 4. **置いて登録する**：
    - `setup` の `install` を走らせる（呼び方は下の「部品」の表）．既に導入済みでも走らせてよい——`bin/` を今の版へ写し直す．
    - Linux の systemd では，ログインしていなくても動くよう linger を確かめる（`loginctl show-user "$USER" -p Linger`）．`no` なら `sudo loginctl enable-linger "$USER"` を示して承認を得て，ユーザー自身の端末で打ってもらう——パスワードを Claude は扱わない．有効になったら `~/claude-remote/bin/linger-enabled` を置く．元から `yes` なら置かない．
    - `<名前>/remote.env` を書き，`setup` の `kick` で起動役を起こす．起動役を二つ立てないため，`start` を直に走らせない．
 5. **確かめる**：
    - 30秒ほどで `remote.log` に `start` の行が出ること．
-   - その行の `pid=` の claude を強制終了し，1分以内に次の `start` の行が出ること．
-   - スマホのセッション一覧に `NAME` が戻り，同じ会話を続けられること——ユーザーに確かめてもらう．
+   - `debug.log` に，`[bridge:init] Registered` を含む行が，その `start` より後に出ること．前後は行頭の時刻で比べる——`debug.log` は UTC，`remote.log` は現地の時刻で書く．claude が起動しただけでは，server が登録されたとは言えない．1分待っても出なければ，導入できたと報告しない——`debug.log` の末尾を読み，claude の画面を出して（下の「窓の出し入れ」），claude が何かを問うて止まっていないかをユーザーに見てもらう．この行の形は Claude Code の版で変わりうる．claude が止まっていないのに行が出なければ，スマホのアプリで新しいセッションを作るときにこのマシンを選べるかをユーザーに確かめてもらう．選べても導入できたとは報告しない——行が出ないまま選べたことを伝え，/heal:heal-skill を呼ぶ．
+   - 起動の直後に，`Session failed: Process exited with error` の1行が `debug.log` か claude の画面に出ることがある．server が前に動かしていた会話を引き取り直そうとして断られたもの（409 `session_not_active`）で，server はそのあと待機に戻る——この1行だけで失敗と読まない．
+   - スマホのアプリで新しいセッションを作るときに，このマシンを選べること．選んで会話を一つ作ってもらう——server は会話が無いうちはセッションの一覧に出ず，できた会話の画面に出るのは `NAME` でなくマシンの名前である．
+   - 最後の `start` の行の `pid=` の claude を強制終了し，1分以内に次の `start` の行と，それより後の `[bridge:init] Registered` の行が出ること．そのあと，作った会話にスマホからメッセージを送り，続けられることをユーザーに確かめてもらう．
    - `/config` の「Push when Claude decides」が有効か——ユーザーに見てもらう．無効なら，ジョブの完了の通知がスマホへ届かないと伝える．
 6. **使い方を伝える**：
-   - rc で続けたい会話は，このマシンのブラウザで claude.ai/code を開き，見張り役の server（`NAME`）を選んで作る．スマホは，できた会話を開いて続けるのに使う．VS Code や端末の `claude` で始めた会話は，見張り役の外にある（下の「ほかの入口で始めた会話」）．
+   - rc で続けたい会話は，スマホのアプリか claude.ai/code で，このマシンの server に新しいセッションとして作る．スマホのアプリでは，新しいセッションを作るときにこのマシンを選ぶ．VS Code や端末の `claude` で始めた会話は，見張り役の外にある（下の「ほかの入口で始めた会話」）．
    - 学習などは，その会話で /ops:run-job に分離の形で起動させる．claude が起動し直されると待ちと完了の通知は失われるが，ジョブは残り，結末は /ops:check-job がログから答える．
    - macOS・Windows・linger の無い systemd では，再起動のあとログインするまで見張り役が立ち上がらない．外から繋ぐ間は，ログインしたままにしておく（画面のロックとスリープからの復帰は差し支えない）．
    - 覗き方：POSIX は `tmux attach -t rc-<名前>`（離れるときは Ctrl+B のあと D）．Windows は窓を隠してあるので，「rc の窓を見せて」「rc の窓を隠して」と頼む（下の「窓の出し入れ」）．置き場の `README.txt` は，起動役が最後に書いた時点の状態を述べる．
@@ -69,11 +71,13 @@ description: 外から繋ぐマシンで Remote Control（rc）の server mode �
 | キー | 中身 | 既定 |
 | --- | --- | --- |
 | `DIR` | 作業ディレクトリ（絶対パス） | 導入時のディレクトリ |
-| `NAME` | セッション一覧に出る名前 | `<名前>` |
-| `SPAWN` | `same-dir` か `worktree` | 空（保存済みの選択に従う） |
+| `NAME` | server の名前（`claude remote-control --name` に渡す） | `<名前>` |
+| `SPAWN` | 新しい会話を動かす場所．`same-dir` か `worktree` | そのフォルダの保存済みの選択．無ければ `same-dir` |
 | `PERMISSION_MODE` | 開始時の権限モード | 空（Claude Code の既定） |
 | `KIND` | `server`（server mode）か `resume`（引き継いだ会話） | `server` |
 | `SESSION` | `KIND=resume` の会話の ID | 空 |
+
+保存済みの選択は，`~/.claude.json` の `projects` の，`DIR` の項の `remoteControlSpawnMode` に在る．Windows では，同じフォルダの項がドライブ文字の大小だけ違う綴りで並ぶことがあるので，大小を区別せずに探す．項の綴りは区切りが `/` である（`C:/Users/...`）．
 
 `remote.log` の行の形は OPS.md の「ログの刻印」が，`pid` と `start` 行の `pid=` の生死の読み方は同書の「生死の判定」が定める．
 
@@ -95,6 +99,8 @@ description: 外から繋ぐマシンで Remote Control（rc）の server mode �
 
 - **承認の代行**：`Enable Remote Control?`・`Trust <dir>?`・sudo に，Claude が代わりに答えていないか．
 - **権限**：`PERMISSION_MODE` を，ユーザーが選ばないのに書いていないか．
+- **SPAWN**：`KIND=server` の `remote.env` に `SPAWN` を書いたか．
+- **登録の確かめ**：`start` より後の `[bridge:init] Registered` の行を見ずに，導入できたと報告していないか．
 - **持ち場**：同じ `DIR` の server，同じ `SESSION` の resume を二つ作っていないか．上限を超えて作っていないか．
 - **起動役**：`start` を直に走らせず，`kick` で起こしたか．
 - **撤去の承認**：消すものを示して承認を得てから消したか．linger は，本スキルが有効にした印があるときだけ戻したか．
