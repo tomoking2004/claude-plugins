@@ -3,7 +3,7 @@
 ベースキャラ（fox_main.gif＝本体，fox_sub.gif＝分身）の待機アニメーションに，
 役割の小道具・前足・目・眠気を重ねる．時間の刻みは100ms，1周48刻み（4.8秒）で，
 ベースキャラと同じ長さ．書き出しは theater の tools/build.py が担い，この
-モジュールの sprites()・VARIANTS・ICON を読む．
+モジュールの sprites()・VARIANTS・RARES・ICON を読む．
 """
 import colorsys
 from collections.abc import Callable
@@ -286,6 +286,7 @@ def research(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
         x0, x1, y0 = flip
         rect(px, x0, y0, x1, top, PAPER, PAPER_D)
     stamp(px, 16, top - 1, BOOK_ROWS, BOOK_PAL)
+    sparkle(px, t, 16, top - 1, BOOK_SPARKS)
     paw(px, 16, top + 9)
     paw(px, 44, top + 9)
     return f
@@ -367,6 +368,7 @@ def write(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
             if (LINE_START - x) // 2 % 3 != 2:  # 2ドットずつ，2つ書いて1つ空ける
                 px[x, y] = INK
     stamp(px, 8, 37, INKWELL_ROWS, INKWELL_PAL)
+    sparkle(px, t, 8, 37, INKWELL_SPARKS)
     paw(px, 40, 47)                             # 紙を押さえる左の前足
     quill(px, hx - 1, hy)
     paw(px, hx, hy)
@@ -421,6 +423,7 @@ def run(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
     f, px = fox(t, leaf, sl, eyes=enter or not blinking(t, 16, 5),
                 head=(0, bob))
     laptop(px)
+    sparkle(px, t, 19, 37, LID_SPARKS)
     if sl.yawn is not None:
         return f
     if not enter:                                 # ふたの上へ交互に跳ね上がる
@@ -475,6 +478,7 @@ def watch(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
     f, px = fox(t, leaf, sl, eyes=False)
     top = 42 - lift
     cup(px, 24, top)
+    sparkle(px, t, 24, top, CUP_SPARKS)
     if lift <= 1:
         for k in range(3):
             h = (t + 5 * k) % 15
@@ -498,6 +502,50 @@ def rest(t: int, leaf: bool, sl: Sleepiness) -> Image.Image:
     f = WORKING[t, leaf].copy()
     head_shift(f, 0, 3 + (t // 12) % 2)
     return f
+
+
+# ── 金のきらめき ────────────────────────────────────
+
+ARM, CORE = 1, 2   # きらめきの腕と芯：元の色から，青をこの数だけずらして描く
+SPARK = [0, 1, 1, 0]   # きらめきの1回：刻みごとの，十字の腕の長さ
+
+
+def twin(color: tuple[int, ...], step: int) -> Color:
+    """元の色と見分けのつかない色（青を step だけずらす）．金になったときだけ，別の色に替わる．"""
+    return (color[0], color[1], color[2] + step, 255)
+
+
+def sparkle(px: Pixels, t: int, x0: int, y0: int, spots: dict[int, Point]) -> None:
+    """小道具（左上が x0, y0）の上に，十字のきらめきを置く．spots：始まる刻み → 小道具の中の位置．
+
+    きらめきは4刻み（SPARK）：1ドットが光り，小さな十字に開いて，1ドットに戻る．十字は，先の
+    1ドットが腕の色で，その内側が芯の色．1周の終わりにかかるきらめきは，次の周の頭へ
+    続く．金にする色のドットだけを，元の色と見分けのつかない色に描き替えるので，
+    ふだんの絵では見えず，金になったときだけ，描き替えた色が明るく替わる．
+    小道具に重なるもの（前足など）より先に呼ぶ．
+    """
+    for start, (dx, dy) in spots.items():
+        if (t - start) % N >= len(SPARK):
+            continue
+        x, y = x0 + dx, y0 + dy
+        reach = SPARK[(t - start) % N]
+        marks = [(x, y, CORE if reach else ARM)]
+        marks += [(x + i * k, y + j * k, ARM if k == reach else CORE)
+                  for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                  for k in range(1, reach + 1)]
+        for i, j, step in marks:
+            if px[i, j] in GILDED:
+                px[i, j] = twin(px[i, j], step)
+
+
+# きらめく刻みと位置（小道具の左上から）．小さなきらめきを，面のあちこちで次々に点す．
+# 前足に隠れる所と，書き出す絵の刻み0（描く刻み START）には置かない．
+BOOK_SPARKS = {6: (5, 4), 11: (22, 11), 17: (9, 10), 22: (20, 4),
+               28: (4, 12), 33: (24, 6), 39: (8, 6), 44: (19, 12)}
+INKWELL_SPARKS = {8: (2, 4), 20: (4, 5), 30: (3, 4), 44: (2, 5)}
+LID_SPARKS = {6: (3, 3), 11: (19, 9), 17: (17, 2), 22: (4, 9),
+              28: (20, 5), 33: (10, 10), 39: (2, 6), 44: (16, 7)}
+CUP_SPARKS = {6: (3, 4), 14: (8, 7), 22: (6, 4), 30: (4, 7), 38: (9, 5), 45: (5, 6)}
 
 
 # 役割の描き手：刻み・分身か・眠気 → 絵
@@ -536,8 +584,53 @@ def turn(color: Color, hue: float) -> tuple[int, ...]:
     return tuple(round(v * 255) for v in rgb)
 
 
-# 個体ごとに置き換える色の組．先頭の組が元の色で，残りは色相だけを回したもの．
-VARIANTS = [[turn(c, hue) for c in COVER] for hue in COVER_HUES]
+# 個体ごとに置き換える色の組．先頭の組が元の色で，残りは色相だけを回したもの．表紙の上の
+# きらめきの色も，回した色と見分けのつかない色へ置き換える（ふだんの絵で見えないように）．
+VARIANTS = [[*cover, *(twin(color, step) for step in (ARM, CORE) for color in cover)]
+            for cover in ([turn(c, hue) for c in COVER] for hue in COVER_HUES)]
+
+# 金の濃淡：縁取り（K），深い陰（D），陰（S），地（M），明るい面（L），最も明るい面（H）と，
+# きらめきの芯（W）．毛の橙より黄に寄せる．
+GOLD_PAL = {"K": (100, 64, 14, 255), "D": (158, 108, 20, 255),
+            "S": (202, 150, 30, 255), "M": (236, 192, 48, 255),
+            "L": (248, 218, 96, 255), "H": (255, 240, 164, 255),
+            "W": (255, 253, 240, 255)}
+
+
+def gilt(pal: Palette, tones: dict[str, str]) -> dict[Color, Color]:
+    """小道具の色（pal のキー）を，金の濃淡（GOLD_PAL のキー）へ置き換える表にする．"""
+    return {pal[key]: GOLD_PAL[tone] for key, tone in tones.items()}
+
+
+# 金にする小道具の色 → 金の濃淡．役割ごとに持つ（その役割の絵だけが，その色を使う）．
+# 金にしないもの：羽ペン，座卓，和紙と字，インク壺のコルク栓，緑茶，湯気．
+GILT: dict[str, dict[Color, Color]] = {
+    # 本：表紙は地，押し型は深い陰，背は陰，背の帯は最も明るく．ページ（小口とめくれる1枚）は金の薄板
+    "research": gilt(BOOK_PAL, {"o": "K", "C": "M", "c": "D", "S": "S",
+                                "G": "H", "p": "L", "q": "S"})
+    | {PAPER: GOLD_PAL["L"], PAPER_D: GOLD_PAL["S"]},
+    # インク壺：胴は地，首は明るい面，ガラスの光だった所は最も明るく
+    "write": gilt(INKWELL_PAL, {"o": "K", "i": "M", "k": "L", "h": "H"}),
+    # ノートパソコン：ふたは地，上と左の縁は最も明るく，右と下の縁とキーボード側は陰，蝶番は深い陰．
+    # 肉球のシールは，深い陰の型押しになる
+    "run": gilt(LID_PAL, {"o": "K", "L": "H", "m": "M", "d": "S",
+                          "H": "D", "B": "S"})
+    | {METAL_D: GOLD_PAL["D"]},
+    # 湯呑み：釉薬は地・明るい面・陰，口縁は最も明るく，線の模様は深い陰，高台は陰
+    "watch": gilt(CUP_PAL, {"o": "K", "r": "H", "g": "M", "h": "L",
+                            "s": "S", "b": "D", "c": "S"}),
+}
+
+GILDED = {was for swaps in GILT.values() for was in swaps}   # 金にする色
+
+# まれな色変わり：役割が替わるたびに1%の確率で，持っている小道具が金になる．きらめきの腕は
+# 最も明るい面の色に，芯はさらに明るい色になる．
+RARES = [{"chance": 0.01,
+          "swaps": {was: now for swaps in GILT.values()
+                    for was, now in swaps.items()}
+          | {twin(was, ARM): GOLD_PAL["H"] for was in GILDED}
+          | {twin(was, CORE): GOLD_PAL["W"] for was in GILDED}}]
+SPARKS = {twin(was, step): was for was in GILDED for step in (ARM, CORE)}   # きらめきの色 → 元の色
 
 
 def sprites() -> dict[str, list[Image.Image]]:
@@ -550,10 +643,26 @@ def sprites() -> dict[str, list[Image.Image]]:
     out["main-rest"] = frames(rest, False)
     out["sub-rest"] = frames(rest, True)
 
-    # 表紙の色を，本以外の絵が使っていないことを確かめる（パネルは，絵の中の表紙の色を
-    # どの絵でも置き換える）．
+    # パネルは，色の置き換えを，当たった演者のどの絵にも当てる．表紙の色を本以外の絵が，金にする色を
+    # その小道具を持たない役割の絵が，使っていないことを確かめる．
+    # きらめきの色は元の色に読み替えて確かめる．
     for key, pictures in out.items():
-        used = any(color in COVER for im in pictures
-                   for _, color in im.getcolors(1 << 12))
-        assert "research" in key or not used, key
+        used = {SPARKS.get(color, color)
+                for im in pictures for _, color in im.getcolors(1 << 12)}
+        assert "research" in key or not used & set(COVER), key
+        for role, swaps in GILT.items():
+            assert role in key or not used & set(swaps), (key, role)
+    # 金にしないもの（キツネ・座卓・羽ペン・和紙と字・コルク栓・緑茶・湯気）の色が，金にする色とも
+    # きらめきの色とも重ならないことを確かめる（同じ絵の中の金にしないものまで，金にならないように）．
+    plain = {EDGE, FUR, PAW, EYE, PINK, INK, STEAM, QUILL_V, QUILL_S, QUILL_E, NIB,
+             INKWELL_PAL["c"], CUP_PAL["t"], CUP_PAL["T"],
+             *WOOD_PAL.values(), *PAPER_PAL.values(), *EYE_COLORS}
+    plain |= {color for base in (MAIN_BASE, SUB_BASE) for im in base
+              for _, color in im.getcolors(1 << 12)}
+    assert not plain & (GILDED | set(SPARKS)), plain & (GILDED | set(SPARKS))
+    # きらめきの色が，金にする色とも，互いとも重ならないことを確かめる．
+    assert not GILDED & set(SPARKS) and len(SPARKS) == 2 * len(GILDED)
+    # きらめきの色は青をずらして作るので，どの色の値も255を超えないことを確かめる．
+    assert all(v <= 255 for color in [*SPARKS, *(c for group in VARIANTS for c in group)]
+               for v in color)
     return out
