@@ -2,3 +2,4 @@
 .local/
 CLAUDE.local.md
 __pycache__/
+plugins/*/tsconfig.json
