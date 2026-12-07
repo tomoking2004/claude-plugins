@@ -48,6 +48,14 @@ description: 外から繋ぐマシンで Remote Control（rc）の server mode �
 - **撤去**：消すもの（`<名前>/` とその中身）を示して承認を得てから，`<名前>/` を消す．
 - **すべて撤去**：消すもの（すべての `<名前>/`・`bin/`・`README.txt`・OS の登録）を示して承認を得る．`bin/linger-enabled` が在れば，`sudo loginctl disable-linger "$USER"` も示してユーザーに打ってもらう（無ければ linger に触れない）．そのあと `setup` の `uninstall` を走らせる．
 
+停止・立て直し・撤去では，見張り役が claude を終わらせるので，その claude の下で動く会話（スマホなど外から繋いだ会話と，引き継いだ会話）も切れる．**この会話がそれに当たるとき**も頼みは受け，次のとおりに行う．
+
+- **見分ける**：この会話のシェルから親のプロセスをたどり（Windows は `Get-CimInstance Win32_Process` の `ParentProcessId`，POSIX は `ps -o ppid= -p <PID>`），祖先に，対象の `<名前>/remote.log` の最後の `start` 行の `pid=` が在れば当たる．たどれなければ，外から繋いでいるかをユーザーに問う．
+- **先に伝える**：停止なら，この会話も切れて外からは再開できないと伝え，承認を得る．立て直しなら，いったん切れると伝える．撤去なら，承認を得るときに，この会話も切れると添える．
+- **応答を終えてから切れるようにする**：応答の途中で切れた会話は，見張り役が戻ったときに「Continue from where you left off.」で続きを促され，止める操作を打ち直してしまう．停止と立て直しでは，`stopped` を直に置かず，1分遅らせて置くコマンドを，この会話が終わっても残る形で起動する（POSIX は `nohup sh -c 'sleep 60; : > "$HOME/claude-remote/<名前>/stopped"' > /dev/null 2>&1 &`，Windows は `Start-Process conhost.exe -WindowStyle Hidden -ArgumentList '--headless powershell.exe -NoProfile -Command "Start-Sleep 60; New-Item -ItemType File -Force $env:USERPROFILE\claude-remote\<名前>\stopped"'`）．ほかの作業と報告を先に済ませ，これを最後の操作にして，1分ほどで切れると伝えて応答を終える．
+- **撤去は最後に行う**：撤去のあとは報告できないので，ほかの作業と，下の「撤去しても残るもの」の説明を先に済ませる．すべて撤去では，`setup` の `uninstall` を，この会話が終わっても残る形で起動する（形は下の「会話の引き継ぎ」の手順3）——この会話の中で走らせると，途中で会話ごと終わり，OS の登録と `~/claude-remote/` が残る．
+- **戻ったら打ち直さない**：切れたあとに続きを促されたら，中断された操作（`install` と止める操作）を打ち直さない．`remote.log` を読み，済んでいればそう報告し，済んでいなければ，そう伝えてどうするかを問う．
+
 撤去しても残るもの——どれも見張り役のごみではない：Claude Code 自身の会話の記録（`~/.claude/projects/` の下．消すなら /ops:clean-traces），claude.ai のセッション一覧の項目（オフラインのまま残るので，不要ならスマホからアーカイブする）．撤去を報告するときに添える．
 
 ## ほかの入口で始めた会話
@@ -106,6 +114,7 @@ description: 外から繋ぐマシンで Remote Control（rc）の server mode �
 - **登録の確かめ**：`start` より後の `[bridge:init] Registered` の行を見ずに，導入できたと報告していないか．
 - **持ち場**：同じ `DIR` の server，同じ `SESSION` の resume を二つ作っていないか．上限を超えて作っていないか．
 - **起動役**：`start` を直に走らせず，`kick` で起こしたか．
+- **自分の会話を落とさない**：この会話が見張り役の下にあるかを見分けたか．当たるのに，切れると伝えずに止めるか撤去していないか，`stopped` を直に置いていないか，撤去を最後の操作にしたか，すべて撤去をこの会話の中で走らせていないか，続きを促されて，中断された操作を打ち直していないか．立て直しで，`release` を起動する前に `stopped` を置いていないか．
 - **撤去の承認**：消すものを示して承認を得てから消したか．linger は，本スキルが有効にした印があるときだけ戻したか．
 - **置き場**：作業ディレクトリと隠しフォルダに何も書いていないか（OS の登録と，望まれた自動接続の設定を除く）．
 
