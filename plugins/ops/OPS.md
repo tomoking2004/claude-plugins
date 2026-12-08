@@ -34,5 +34,5 @@ ops のスキルが共有する決まり——ログの刻印・プロセスの�
 PID は，書いたシェルの側の判定で読む．
 
 - **Git Bash が書いた PID**（Windows で `$!`・`$$` から書いたもの．/ops:run-job の `logs/<名前>.pid`）：Git Bash の `kill -0 <PID>` で読む．MSYS の PID なので，PowerShell からは見えない．
-- **それ以外の PID**（`Get-CimInstance` の `ProcessId`，`claude agents --json` の `pid`，`~/.claude/ide/*.lock` の `pid`，見張り役の `pid` と `start` 行の `pid=`）：Windows は PowerShell の `Get-Process -Id <PID>`，POSIX は `kill -0 <PID>` で読む．
+- **それ以外の PID**（`Get-CimInstance` の `ProcessId`，`claude agents --json` の `pid`，`~/.claude/ide/*.lock` の `pid`，見張り役の `pid` と `start` 行の `pid=`，起動役の `bin/start.pid`）：Windows は PowerShell の `Get-Process -Id <PID>`，POSIX は `kill -0 <PID>` で読む．
 - **PID は使い回される**：マシンの再起動のあとなど，古い PID を別のプロセスが継いでいることがある．取り違えると結論が変わるなら，「プロセスの列挙」でその PID のコマンドラインを確かめる．
