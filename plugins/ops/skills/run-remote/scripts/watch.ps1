@@ -14,6 +14,8 @@ $poll = 5        # 生死と正の確認の間隔（秒）
 $calm = 600      # これだけ続けて動いたら，待ちを最短へ戻す（秒）
 $delay = 5       # 起動し直すまでの待ち（秒）．倍々に延ばす
 $ceiling = 300   # 待ちの上限（秒）
+$keep = 7        # 会話ごとの debug ログを残す日数
+$swept = [datetime]::MinValue  # 古い debug ログを最後に消した時刻
 
 # remote.log へ1行を足す．<名前>\ が消えていれば何も作らない．
 function Add-Note([string]$text) {
@@ -28,6 +30,16 @@ function Limit-Log([string]$path) {
     if (-not $file -or $file.Length -le 10MB) { return }
     if (Test-Path -LiteralPath "$path.1") { Move-Item -LiteralPath "$path.1" -Destination "$path.2" -Force }
     Move-Item -LiteralPath $path -Destination "$path.1" -Force
+}
+
+# claude が debug.log の隣に会話ごとに書く debug-*.log のうち，$keep 日書かれていないものを消す．
+# 1時間に1度だけ働く．
+function Clear-Old {
+    if (((Get-Date) - $script:swept).TotalHours -lt 1) { return }
+    $script:swept = Get-Date
+    Get-ChildItem -LiteralPath $d -Filter 'debug-*.log' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -lt $script:swept.AddDays(-$keep) } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
 # 正の確認：<名前>\remote.env が在り，stopped が無く，作業ディレクトリが在るか．崩れたら理由を返す．
@@ -96,6 +108,7 @@ function Invoke-Claude {
             if (-not $shell.WaitForExit(10000)) { & taskkill.exe /T /F /PID $shell.Id 2>&1 | Out-Null; $shell.WaitForExit() }
             break
         }
+        Clear-Old
     }
     Add-Note "exit ops-exit=$($shell.ExitCode)"
 }

@@ -13,6 +13,8 @@ poll=5          # 生死と正の確認の間隔（秒）
 calm=600        # これだけ続けて動いたら，待ちを最短へ戻す（秒）
 delay=5         # 起動し直すまでの待ち（秒）．倍々に延ばす
 ceiling=300     # 待ちの上限（秒）
+keep=7          # 会話ごとの debug ログを残す日数
+swept=0         # 古い debug ログを最後に消した時刻（エポック秒）
 
 # remote.log へ1行を足す．<名前>/ が消えていれば何も作らない．
 note() {
@@ -24,6 +26,16 @@ rotate() {
     [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 10485760 ] || return 0
     [ -f "$1.1" ] && mv -f "$1.1" "$1.2"
     mv -f "$1" "$1.1"
+}
+
+# claude が debug.log の隣に会話ごとに書く debug-*.log のうち，$keep 日書かれていないものを消す．
+# 1時間に1度だけ働く．
+sweep() {
+    now=$(date +%s)
+    [ $((now - swept)) -ge 3600 ] || return 0
+    swept=$now
+    # -mtime +N は「N+1 日以上前」を拾うので，1を引く．
+    find "$d" -maxdepth 1 -type f -name 'debug-*.log' -mtime +"$((keep - 1))" -exec rm -f {} + 2> /dev/null
 }
 
 # 正の確認：<名前>/remote.env が在り，stopped が無く，作業ディレクトリが在るか．崩れたら reason を置く．
@@ -89,6 +101,7 @@ serve() {
             case $state in 1:*) ;; *) state=1::1 ;; esac
             break
         fi
+        sweep
         sleep "$poll"
     done
     tmux kill-session -t "=$session" 2> /dev/null
