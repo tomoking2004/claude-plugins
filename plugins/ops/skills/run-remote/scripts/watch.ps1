@@ -1,5 +1,6 @@
 ﻿# 見張り役．~/claude-remote/<名前>/ の設定で claude を題名 rc-<名前> の隠した窓の中に保ち，
-# 終われば待って起動し直す．起動役（start.ps1）が立ち上げる．窓は setup.ps1 の show・hide で出し入れする．
+# 終われば待って起動し直す．生きたまま繋がらない claude は終わらせる．
+# 起動役（start.ps1）が立ち上げる．窓は setup.ps1 の show・hide で出し入れする．
 # 使い方：watch.ps1 <名前>
 # remote.log の行の形は ops の OPS.md の「ログの刻印」が定める．
 
@@ -10,12 +11,17 @@ param([string]$Name)
 if (-not $Name) { exit 0 }
 $d = Join-Path $root $Name
 $pidFile = Join-Path $d 'pid'
+$debugLog = Join-Path $d 'debug.log'
 $poll = 5        # 生死と正の確認の間隔（秒）
 $calm = 600      # これだけ続けて動いたら，待ちを最短へ戻す（秒）
 $delay = 5       # 起動し直すまでの待ち（秒）．倍々に延ばす
 $ceiling = 300   # 待ちの上限（秒）
 $keep = 7        # 会話ごとの debug ログを残す日数
 $swept = [datetime]::MinValue  # 古い debug ログを最後に消した時刻
+$probe = 60      # 繋がらない状態を調べる間隔（秒）
+$span = 1200     # この間に切断の印が $signs 回増えたら，繋がらないとみなす（秒）
+$signs = 3
+$settle = 60     # 最後の印からこれだけ待つ——復帰の行が続くかもしれない（秒）
 
 # remote.log へ1行を足す．<名前>\ が消えていれば何も作らない．
 function Add-Note([string]$text) {
@@ -58,9 +64,40 @@ function Stop-Watch([string]$reason) {
     exit 0
 }
 
-# 生きているのに繋がらない状態の検知を足すなら，ここで判定して真を返す．
-# 合図にする debug.log の文言は，切断を再現して確かめるまで決めない．
-function Test-Stale { $false }
+# 今の claude が debug.log に書いた分のうち，最後の接続の印より後にある切断の印を数える．
+# 黙って止まる切断の間，claude は終わらず，再試行のたびに切断の印を1行書く（約5分おき）．
+# 繋がると接続の印を書く．文言は Claude Code 2.1.337 のもの．読むのは末尾の 256KB までに留める．
+function Measure-Sign {
+    $n = 0
+    try {
+        $stream = [IO.File]::Open($debugLog, 'Open', 'Read', 'ReadWrite, Delete')
+        try {
+            $null = $stream.Seek([Math]::Max($script:debugFrom, $stream.Length - 256KB), 'Begin')
+            $reader = New-Object IO.StreamReader($stream, $utf8)
+            while ($null -ne ($line = $reader.ReadLine())) {
+                if ($line -cmatch 'work/poll -> 2|\[bridge:poll\] Reconnected|\[bridge:init\] Registered') { $n = 0 }
+                elseif ($line -cmatch '\[bridge:work\] Detected system sleep') { $n++ }
+            }
+        } finally { $stream.Dispose() }
+    } catch { }
+    $n
+}
+
+# 生きているのに繋がらないか．切断の印が，接続の印を挟まずに $span 秒の間に $signs 回増え，
+# 最後に増えてから $settle 秒たっていれば真．本物のスリープからの復帰でも印は出うるので，1回では動かない．
+# 調べの間があいたら（マシンが眠っていた），数え直す——起きた claude が繋がる前に終わらせない．
+function Test-Stale {
+    $now = [datetime]::UtcNow
+    $gap = ($now - $script:probed).TotalSeconds
+    if ($gap -lt $probe) { return $false }
+    $script:probed = $now
+    $n = Measure-Sign
+    if ($n -lt $script:seen -or $gap -ge 2 * $probe) { $script:rises = @() }
+    if ($n -gt 0 -and $n -ne $script:seen) { $script:rises += $now }
+    $script:seen = $n
+    $script:rises = @($script:rises | Where-Object { ($now - $_).TotalSeconds -le $span })
+    $script:rises.Count -ge $signs -and ($now - $script:rises[-1]).TotalSeconds -ge $settle
+}
 
 function Format-Literal([string]$s) { "'" + $s.Replace("'", "''") + "'" }
 
@@ -76,7 +113,13 @@ function Invoke-Claude {
         if ($conf.SPAWN) { $argv.AddRange([string[]]@('--spawn', $conf.SPAWN)) }
     }
     if ($conf.PERMISSION_MODE) { $argv.AddRange([string[]]@('--permission-mode', $conf.PERMISSION_MODE)) }
-    $argv.AddRange([string[]]@('--debug-file', (Join-Path $d 'debug.log')))
+    $argv.AddRange([string[]]@('--debug-file', $debugLog))
+    # 検知の状態を初めに戻す．debug.log の今の末尾から先が，これから起動する claude の分になる．
+    $file = Get-Item -LiteralPath $debugLog -ErrorAction SilentlyContinue
+    $script:debugFrom = if ($file) { $file.Length } else { 0 }
+    $script:probed = [datetime]::UtcNow
+    $script:seen = 0
+    $script:rises = @()
 
     # setup.ps1 が窓を題名 rc-<名前> で探すので，claude には題名を書き換えさせない．
     # 隠して起動した窓は Windows Terminal に渡らず，素のコンソールの窓になる．
@@ -103,7 +146,9 @@ function Invoke-Claude {
 
     while (-not $shell.WaitForExit($poll * 1000)) {
         $reason = Get-Reason
-        if ($reason -or (Test-Stale)) {
+        $stale = -not $reason -and (Test-Stale)
+        if ($stale) { Add-Note "stale signs=$script:seen" }
+        if ($reason -or $stale) {
             & taskkill.exe /T /F /PID $claudeId 2>&1 | Out-Null
             if (-not $shell.WaitForExit(10000)) { & taskkill.exe /T /F /PID $shell.Id 2>&1 | Out-Null; $shell.WaitForExit() }
             break
@@ -123,7 +168,7 @@ while ($true) {
     $reason = Get-Reason
     if ($reason) { Stop-Watch $reason }
     Limit-Log (Join-Path $d 'remote.log')
-    Limit-Log (Join-Path $d 'debug.log')
+    Limit-Log $debugLog
     $began = Get-Date
     Invoke-Claude
     $reason = Get-Reason

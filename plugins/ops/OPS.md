@@ -7,14 +7,17 @@ ops のスキルが共有する決まり——ログの刻印・プロセスの�
 ログだけから，動いたものの結末が分かるようにする．刻印は `ops-exit=<N>` の一つで，ジョブのログにも見張り役のログにも同じ形で書く．
 
 - **ジョブ**：/ops:run-job が起動するジョブは，`logs/<名前>.log` に出力を，`logs/<名前>.pid` に PID を書く．出力はリダイレクトだけで書き出す（`> logs/<名前>.log 2>&1`）．`| tee` などの中継のパイプは付けない——パイプラインの終了コードは最後のコマンドのものになり，本体の異常終了が 0 に隠れる．本体の直後に `echo "ops-exit=$?" >> logs/<名前>.log` を続ける．
-- **見張り役**：/ops:run-remote の見張り役は，`~/claude-remote/<名前>/remote.log`（Windows は `%USERPROFILE%\claude-remote\<名前>\remote.log`）に1行ずつ追記し，自分の PID を同じフォルダの `pid` に書く．行の形は `<ISO 8601 の時刻> <事象> <key=value ...>` で，事象は次の四つである．
+- **見張り役**：/ops:run-remote の見張り役は，`~/claude-remote/<名前>/remote.log`（Windows は `%USERPROFILE%\claude-remote\<名前>\remote.log`）に1行ずつ追記し，自分の PID を同じフォルダの `pid` に書く．行の形は `<ISO 8601 の時刻> <事象> <key=value ...>` で，事象は次の五つである．
 
   | 事象 | 値 | 書くとき |
   | --- | --- | --- |
   | `start` | `kind=<server か resume> pid=<claude の PID>` | claude を起動した |
+  | `stale` | `signs=<切断の印の数>` | claude が生きたまま繋がらないと見て，終わらせる（直後に `exit` の行が続く） |
   | `exit` | `ops-exit=<N>` | claude が終了した |
   | `restart` | `wait=<秒>s` | 待ってから起動し直す |
   | `stop` | `reason=<stopped か removed か dir-gone>` | 見張り役が止まった（順に，`stopped` が置かれた・`remote.env` が無くなった・作業ディレクトリが消えた） |
+
+  `stale` の切断の印は，/ops:run-remote の「制約」が定める `debug.log` の行である．`signs=` は，claude が最後に繋がってから書いた切断の印の数である．
 
 `ops-exit=<N>` の読み方：
 
