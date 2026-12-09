@@ -41,7 +41,7 @@ SUBJECT = re.compile(
 SUBJECT_LIMIT = 72
 BODY_LIMIT = 72
 UNBREAKABLE = re.compile(r"\s*([-*]\s+)?[\x21-\x7e]+")
-# ハーネスが注入するトレーラ．スキルは他のトレーラも禁じるが，
+# ハーネスが注入するトレーラ．スキルは許したもの以外のトレーラも禁じるが，
 # 「Key: value」と読める本文行と区別できるのはこれらだけ．
 INJECTED = re.compile(
     r"^(Co-Authored-By|Claude-Session):|Generated with \[Claude Code\]", re.I
