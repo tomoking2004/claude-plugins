@@ -423,6 +423,11 @@ def prose(md: Path) -> str:
     return re.sub(fence, "", text, flags=re.M | re.S)
 
 
+def paragraphs(text: str) -> list[str]:
+    """Markdown の本文を，空行で切った段落の並びにする．"""
+    return [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
+
+
 def plugin_root(md: Path) -> Path | None:
     """文書が属するプラグインのルート；plugins/ 配下でなければ None．"""
     try:
@@ -483,13 +488,15 @@ def check_articles() -> int:
 
 
 def check_readmes(plugins: set[str]) -> int:
-    """紹介が各プラグインの README にあり，最上位の README と docs/ の文書に無いか．
+    """README の形と，紹介の置き場が conventions.md の定めに合うか．
 
-    各 README は，表題がプラグイン名で，冒頭の段落が plugin.json の description
-    と一致し，README_SECTIONS の節を持つ．「導入」の対応先は CLAUDE_CODE_ONLY と，
-    依存先は `dependencies` と一致する．最上位の README と docs/ の文書は，
-    コードフェンスの中でも SHARED 以外のプラグインを名指さない——名指さなければ，
-    プラグインを足してもこれらを直さずに済む．走査した文書の数を返す．
+    各プラグインの README は，表題がプラグイン名で，冒頭の段落が plugin.json の
+    description と一致し，README_SECTIONS の節を持つ．「導入」の対応先は CLAUDE_CODE_ONLY と，
+    依存先は `dependencies` と一致する．最上位の README は，表題とバッジを除く
+    最初の段落が marketplace.json の description と一致する．
+    最上位の README と docs/ の文書は，コードフェンスの中でも SHARED 以外の
+    プラグインを名指さない——名指さなければ，プラグインを足してもこれらを直さずに
+    済む．走査した文書の数を返す．
     """
     count = 0
     for name in sorted(plugins):
@@ -502,7 +509,7 @@ def check_readmes(plugins: set[str]) -> int:
         manifest = root / ".claude-plugin" / "plugin.json"
         m = json.loads(manifest.read_text(encoding="utf-8"))
         text = prose(path)
-        blocks = [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
+        blocks = paragraphs(text)
         if blocks[:2] != [f"# {name}", m.get("description")]:
             fail(rel(path), "表題と冒頭の段落が，プラグイン名と description でない")
         for section in README_SECTIONS:
@@ -521,9 +528,18 @@ def check_readmes(plugins: set[str]) -> int:
         if f"- **依存先**：{declared}" not in lines:
             fail(rel(path), f"依存先の行が dependencies（{declared}）と食い違う")
 
+    top = REPO / "README.md"
+    marketplace = REPO / ".claude-plugin" / "marketplace.json"
+    market = json.loads(marketplace.read_text(encoding="utf-8"))
+    body = [
+        b for b in paragraphs(prose(top)) if not b.startswith(("# ", "[!["))
+    ]
+    if body[:1] != [market.get("description")]:
+        fail(rel(top), "表題とバッジを除く最初の段落が，marketplace.json の description でない")
+
     for name in sorted(SHARED - plugins):
         fail(SELF, f"SHARED の {name} がプラグインに無い")
-    overview = [REPO / "README.md", *docs()]
+    overview = [top, *docs()]
     for md in overview:
         text = md.read_text(encoding="utf-8")
         for name in sorted(plugins - SHARED):
