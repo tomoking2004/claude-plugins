@@ -5,10 +5,10 @@
 // そのときの記録が渡る．会話の途中で書いた項は，書いた会話がすでに持っているので渡し直さない．
 // 渡すのは，どの仕事にも効く項（general.md）の全文と，主題ごとのファイルの題と字数と，
 // 書き込みの決まりの要約．決まりの全文は LEDGER.md が持ち，要約はそれと食い違わせない．
-// `.ledger/` が無ければ何も足さない．エンジンがネットワーク上の場所として断り，在処を調べられなければ，
+// `.ledger/` が無ければ何も足さない．在処を探すか記録を読む途中で，エンジンに断られて調べられないパスがあれば，
 // 無いとは見なさず，調べられなかったことを渡す．書き込みは，承認を経てスキルがする．
 
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, FsEntry, Register } from 'claude-code'
 
 /** 記録の置き場． */
 const LEDGER = '.ledger'
@@ -93,7 +93,7 @@ class Unread extends Error {
   }
 }
 
-/** 在るか．ネットワーク上の場所として断られたときは，無いと見なさず `Unread` で拒む． */
+/** 在るか．断られたときは，無いと見なさず `Unread` で拒む． */
 const has = ($: EngineInterface, path: string): Promise<boolean> =>
   $.fs.exists(path).catch(() => Promise.reject(new Unread(path)))
 
@@ -118,26 +118,48 @@ const locate = async ($: EngineInterface, cwd: string): Promise<string | undefin
   return undefined
 }
 
-/** 在処を調べられなかったときに渡す文．記録が無いとは見なさせず，ユーザーに一度伝えさせる． */
+/** 調べられないパスがあったときに渡す文．記録が無いとは見なさせず，ユーザーに一度伝えさせる． */
 const unreadNotice = (path: string): string =>
   `このプロジェクトで承認された決定と事実の記録（.ledger/）を探したが，${path} を調べられなかった` +
-  '（ネットワーク上の場所として断られた）．記録が在るか無いかは分からないので，' +
+  '（Claude Code に断られた）．記録が在るか無いかは分からないので，' +
   '無いものとして進めず，記録に関わる仕事の前に，そのことをユーザーに一度伝える．'
+
+/** 断りを振り分ける：無いパスの断り（` failed: ENOENT` で終わる）なら `missing` で答え，ほかは `Unread` で拒む． */
+const ifMissing =
+  <T>(path: string, missing: T) =>
+  (no: unknown): Promise<T> =>
+    / failed: ENOENT$/.test(no instanceof Error ? no.message : String(no))
+      ? Promise.resolve(missing)
+      : Promise.reject(new Unread(path))
+
+/**
+ * 一覧の項目一つの種類．リンクの印を持つものは，辿った先の種類で決める——
+ * 一覧が種類を確かめられなかった項目も，この印（`other` で `isLink`）で返る（UNC のパスの下など）．
+ */
+const kindOf = async ($: EngineInterface, path: string, one: FsEntry): Promise<FsEntry['kind'] | undefined> =>
+  one.isLink ? (await $.fs.stat(path).catch(ifMissing(path, undefined)))?.kind : one.kind
 
 /**
  * `.ledger/`（`sub` を渡せばその下の区画）の記録を読む．記録はその階の `.md` だけから成り，
  * general.md を先に，主題のファイルを名前の順に並べる．下のフォルダと空のファイルは除く．
+ * 調べられない（無いのでなく断られた）パスがあれば，`Unread` で拒む．
  */
 const gather = async ($: EngineInterface, at: string, sep: string, sub?: string): Promise<Doc[]> => {
   const dir = sub === undefined ? at : join(at, sub, sep)
   const prefix = sub === undefined ? '' : `${sub}/`
-  const entries = await $.fs.list(dir).catch(() => [])
-  const files = entries.filter(one => one.kind === 'file' && one.name.endsWith('.md')).map(one => one.name)
+  const entries = await $.fs.list(dir).catch(ifMissing(dir, []))
+  const found = await Promise.all(
+    entries
+      .filter(one => one.name.endsWith('.md'))
+      .map(async one => ((await kindOf($, join(dir, one.name, sep), one)) === 'file' ? one.name : undefined)),
+  )
+  const files = found.filter((name): name is string => name !== undefined)
   const names = [...files.filter(name => name === GENERAL), ...files.filter(name => name !== GENERAL).sort()]
 
   const docs = await Promise.all(
     names.map(async name => {
-      const text = await $.fs.read(join(dir, name, sep)).catch(() => undefined)
+      const path = join(dir, name, sep)
+      const text = await $.fs.read(path).catch(ifMissing(path, undefined))
 
       return text === undefined ? undefined : { name: `${prefix}${name}`, text: String(text) }
     }),
@@ -233,7 +255,7 @@ const fit = (at: string, guide: string, main: readonly Doc[], own: readonly Doc[
   return text
 }
 
-/** 作業ディレクトリから見つかる記録を，渡す文にする．記録が無ければ undefined，在処を調べられなければ `Unread` で拒む． */
+/** 作業ディレクトリから見つかる記録を，渡す文にする．記録が無ければ undefined，調べられないパスがあれば `Unread` で拒む． */
 const brief = async ($: EngineInterface): Promise<string | undefined> => {
   const cwd = await $.session.cwd()
   const at = await locate($, cwd)

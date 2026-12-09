@@ -20,7 +20,8 @@ const plain = (path: string): string =>
 /**
  * エンジンの代わり：`files` だけがあるファイルシステムで，`cwd` で動くセッション．
  * `dirs` は，ファイルを持たずに在るディレクトリ（`.git` など）．`refused` が真を返すパスは，
- * 在るかを問うと断る（エンジンがネットワーク上の場所として断るパスの代わり）．
+ * 何を問われても断る（エンジンがネットワーク上の場所として断るパスの代わり）．`blind` なら，一覧は
+ * 項目の種類を確かめられなかった印（`other` で `isLink`）で返す（UNC のパスの下での一覧の代わり）．
  */
 const world = (
   on: On,
@@ -28,6 +29,7 @@ const world = (
   files: Record<string, string>,
   dirs: readonly string[] = [],
   refused: (path: string) => boolean = () => false,
+  blind = false,
 ): void => {
   const paths = Object.keys(files).map(plain)
   const folders = new Set([
@@ -39,28 +41,37 @@ const world = (
 
   on('session.cwd', () => ({ value: cwd }))
   on('fs.exists', (_, e) => {
-    if (refused(plain(e.path))) throw new Error(`fs.exists failed: refused`)
+    if (refused(plain(e.path))) return { deny: `fs.exists failed: refused` }
 
     return { value: text(e.path) !== undefined || folders.has(plain(e.path)) }
   })
   on('fs.read', (_, e) => {
+    if (refused(plain(e.path))) return { deny: `fs.read failed: refused` }
     const found = text(e.path)
-    if (found === undefined) throw new Error(`fs.read failed: ENOENT`)
+    if (found === undefined) return { deny: `fs.read failed: ENOENT` }
 
     return { value: found }
   })
+  on('fs.stat', (_, e) => {
+    if (refused(plain(e.path))) return { deny: `fs.stat failed: refused` }
+    const isDir = folders.has(plain(e.path))
+    if (!isDir && text(e.path) === undefined) return { deny: `fs.stat failed: ENOENT` }
+
+    return { value: { kind: isDir ? ('dir' as const) : ('file' as const), size: 0, mtimeMs: 0, isLink: false, version: 1 } }
+  })
   on('fs.list', (_, e) => {
     const at = plain(e.path)
-    if (!folders.has(at)) throw new Error(`fs.list failed: ENOENT`)
+    if (refused(at)) return { deny: `fs.list failed: refused` }
+    if (!folders.has(at)) return { deny: `fs.list failed: ENOENT` }
     const below = [...paths, ...folders].filter(path => path.startsWith(`${at}/`) && !path.slice(at.length + 1).includes('/'))
 
     return {
       value: below.map(path => ({
         name: path.slice(at.length + 1),
-        kind: folders.has(path) ? ('dir' as const) : ('file' as const),
+        kind: blind ? ('other' as const) : folders.has(path) ? ('dir' as const) : ('file' as const),
         size: 0,
         mtimeMs: 0,
-        isLink: false,
+        isLink: blind,
       })),
     }
   })
@@ -177,6 +188,35 @@ test('ネットワーク上の場所として断られて在処を調べられ�
   expect(text).toContain('ユーザーに一度伝える')
   expect(text).not.toContain('API の応答は日本語で返す．')
   expect(text).not.toContain('/ledger:update-ledger')
+})
+
+test('一覧が項目の種類を確かめられなくても，辿った先がファイルなら記録を渡す', async ($, on) => {
+  world(
+    on,
+    '\\\\localhost\\c$\\work\\app',
+    { '\\\\localhost\\c$\\work\\app\\.ledger\\local\\general.md': GENERAL },
+    ['\\\\localhost\\c$\\work\\app\\.git'],
+    () => false,
+    true,
+  )
+
+  const text = (await brief($)) ?? ''
+  expect(text).toContain('私用の記録')
+  expect(text).toContain('API の応答は日本語で返す．')
+})
+
+test('在処が分かっても記録を読む途中で断られたら，無いと見なさず，調べられなかったことを渡す', async ($, on) => {
+  world(
+    on,
+    '/work/app',
+    { '/work/app/.ledger/general.md': GENERAL },
+    ['/work/app/.ledger/local'],
+    path => path === '/work/app/.ledger/local',
+  )
+
+  const text = (await brief($)) ?? ''
+  expect(text).toContain('local を調べられなかった')
+  expect(text).not.toContain('API の応答は日本語で返す．')
 })
 
 test('作業ディレクトリの記録が在れば，上の階を調べられなくても使う', async ($, on) => {
