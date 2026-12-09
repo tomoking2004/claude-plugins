@@ -18,6 +18,7 @@
     { "name": "baton", "source": "./plugins/baton" },
     { "name": "crew", "source": "./plugins/crew" },
     { "name": "ledger", "source": "./plugins/ledger" },
-    { "name": "heal", "source": "./plugins/heal" }
+    { "name": "heal", "source": "./plugins/heal" },
+    { "name": "issue", "source": "./plugins/issue" }
   ]
 }

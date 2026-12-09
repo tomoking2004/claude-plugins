@@ -1,0 +1,12 @@
+{
+  "name": "issue",
+  "version": "0.1.0",
+  "description": "issue の下書きを確かめて整え，承認の後に GitHub へ issue を立てるスキル．",
+  "author": {
+    "name": "tomoking2004"
+  },
+  "repository": "https://github.com/tomoking2004/claude-plugins",
+  "license": "MIT",
+  "keywords": ["claude-code", "skills", "github", "issues"],
+  "dependencies": ["heal@tomoking2004"]
+}
