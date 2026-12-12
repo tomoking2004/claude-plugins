@@ -1,6 +1,6 @@
 {
   "name": "forge",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "同じ役目の既存のものを調べて比べてから，新しいプラグインやスキルを作る．",
   "author": {
     "name": "tomoking2004"
