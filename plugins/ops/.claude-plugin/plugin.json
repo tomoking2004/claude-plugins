@@ -1,6 +1,6 @@
 {
   "name": "ops",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "長く走るプログラムの起動と監視，Remote Control の常駐，Claude Code の履歴の掃除を担う．",
   "author": {
     "name": "tomoking2004"
