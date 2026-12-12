@@ -1,6 +1,6 @@
 {
   "name": "heal",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "スキルの失敗の原因を診断し，定義を直すか，開発者へ送る issue の文面を書く．定義全体の重複と食い違いも解消する．",
   "author": {
     "name": "tomoking2004"
