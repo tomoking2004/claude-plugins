@@ -1,6 +1,6 @@
 {
   "name": "finch",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Claude とその分身（サブエージェント）が働く様子を，ドット絵のキンカチョウでパネルに映す．",
   "author": {
     "name": "tomoking2004"
