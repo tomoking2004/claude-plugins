@@ -1,6 +1,6 @@
 {
   "name": "crew",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "大きな仕事を，エージェントへ任せる部分と Claude 自身に残す部分に分ける．",
   "author": {
     "name": "tomoking2004"
