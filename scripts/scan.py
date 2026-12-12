@@ -257,9 +257,9 @@ CLAUDE_CODE_ONLY = {
     "baton", "blueprint", "capstone", "crew", "finch", "fox", "issue", "ledger",
     "ops", "theater",
 }
-# 最上位の README と docs/ の文書が名指してよいプラグイン．refine は美の基準を，
-# heal は定義の治療を，プラグインをまたいで担う．紹介は，どのプラグインも自分の
-# README が持つ．
+# 最上位の README の「プラグイン」の節の外と docs/ の文書が名指してよいプラグイン．
+# refine は美の基準を，heal は定義の治療を，プラグインをまたいで担う．導入と使い方は，
+# どのプラグインも自分の README が持つ．
 SHARED = {"heal", "refine"}
 # 各プラグインの README が必ず持つ節．
 README_SECTIONS = ("導入", "使い方")
@@ -493,21 +493,23 @@ def check_readmes(plugins: set[str]) -> int:
     各プラグインの README は，表題がプラグイン名で，冒頭の段落が plugin.json の
     description と一致し，README_SECTIONS の節を持つ．「導入」の対応先は CLAUDE_CODE_ONLY と，
     依存先は `dependencies` と一致する．最上位の README は，表題とバッジを除く
-    最初の段落が marketplace.json の description と一致する．
-    最上位の README と docs/ の文書は，コードフェンスの中でも SHARED 以外の
-    プラグインを名指さない——名指さなければ，プラグインを足してもこれらを直さずに
-    済む．走査した文書の数を返す．
+    最初の段落が marketplace.json の description と一致し，「プラグイン」の節に
+    全プラグインを一行ずつ，plugin.json の description と同じ文で並べる．
+    その節の外と docs/ の文書は，コードフェンスの中でも SHARED 以外のプラグインを
+    名指さない．走査した文書の数を返す．
     """
     count = 0
+    descriptions: dict[str, str | None] = {}
     for name in sorted(plugins):
         root = REPO / "plugins" / name
+        manifest = root / ".claude-plugin" / "plugin.json"
+        m = json.loads(manifest.read_text(encoding="utf-8"))
+        descriptions[name] = m.get("description")
         path = root / "README.md"
         if not path.exists():
             fail(rel(root), "README.md が無い")
             continue
         count += 1
-        manifest = root / ".claude-plugin" / "plugin.json"
-        m = json.loads(manifest.read_text(encoding="utf-8"))
         text = prose(path)
         blocks = paragraphs(text)
         if blocks[:2] != [f"# {name}", m.get("description")]:
@@ -537,11 +539,38 @@ def check_readmes(plugins: set[str]) -> int:
     if body[:1] != [market.get("description")]:
         fail(rel(top), "表題とバッジを除く最初の段落が，marketplace.json の description でない")
 
+    # 名指しの検査は，フェンスを残した本文から「プラグイン」の節を除くので，
+    # 同じ本文から切り出す．
+    listing = re.search(
+        r"^## プラグイン$(.*?)(?=^## |\Z)",
+        top.read_text(encoding="utf-8"),
+        flags=re.M | re.S,
+    )
+    if listing:
+        listed: dict[str, str] = {}
+        for line in listing[1].splitlines():
+            item = re.fullmatch(r"- \[([a-z-]+)\]\(plugins/\1/\)：(.+)", line)
+            if item:
+                if item[1] in listed:
+                    fail(rel(top), f"プラグイン {item[1]} が一覧に二度ある")
+                listed[item[1]] = item[2]
+        for name in sorted(plugins - listed.keys()):
+            fail(rel(top), f"プラグイン {name} が「プラグイン」の節の一覧に無い")
+        for name in sorted(listed.keys() - plugins):
+            fail(rel(top), f"一覧の {name} がプラグインに無い")
+        for name in sorted(plugins & listed.keys()):
+            if listed[name] != descriptions[name]:
+                fail(rel(top), f"一覧の {name} の文が，plugin.json の description と違う")
+    else:
+        fail(rel(top), "「プラグイン」の節が無い")
+
     for name in sorted(SHARED - plugins):
         fail(SELF, f"SHARED の {name} がプラグインに無い")
     overview = [top, *docs()]
     for md in overview:
         text = md.read_text(encoding="utf-8")
+        if md == top and listing:
+            text = text.replace(listing[0], "")
         for name in sorted(plugins - SHARED):
             if re.search(rf"(?<![A-Za-z]){name}(?![A-Za-z])", text):
                 fail(rel(md), f"プラグイン {name} を名指している")

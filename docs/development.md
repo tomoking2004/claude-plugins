@@ -16,7 +16,7 @@
 | 文書 | 相対リンクが実在してプラグイン境界を越えないこと．動的コンテキスト（読み込み時に走るコマンド）が代表的な git 状態で exit 0 かつ非空の出力を返すこと（規律そのものは /refine:refine-docs の skill-md.md が定める）．「美の6条」の件数と全参照の一致 |
 | 動的コンテキストの形 | 動的コンテキストが，Claude Code の権限の検査を通る形（読むだけのコマンドをパイプと `||` でつないだもの）であること——変数への代入・単引用符の外の `$`・コマンド置換・`if` 等の構文・波括弧と丸括弧・`;` や `&` で繋いだ文・複数の行・閉じない引用符・出力を捨てる以外のリダイレクトを持たないこと |
 | プラグインの検証 | `claude` が PATH にあるとき，各プラグインが `claude plugin validate` を，`hooks/*.test.*` を持つプラグインが `claude plugin test` も通ること．validate の警告と助言は違反にしない．`claude` の無い環境（CI 等）では検査せず，件数の行に「未検査」と出す |
-| 紹介 | 各プラグインの README.md が [conventions.md](conventions.md) の「構成」の定める形を持ち，「導入」の対応先が `CLAUDE_CODE_ONLY` と，依存先が `dependencies` と一致すること．最上位の README.md の，表題とバッジを除く最初の段落が `marketplace.json` の description と一致すること．最上位の README.md と docs/ の文書が `SHARED`（refine と heal）以外のプラグインを名指さないこと |
+| 紹介 | 各プラグインの README.md が [conventions.md](conventions.md) の「構成」の定める形を持ち，「導入」の対応先が `CLAUDE_CODE_ONLY` と，依存先が `dependencies` と一致すること．最上位の README.md の，表題とバッジを除く最初の段落が `marketplace.json` の description と一致し，「プラグイン」の節が全プラグインを一行ずつ，`plugin.json` の description と同じ文で並べること．その節の外と docs/ の文書が `SHARED`（refine と heal）以外のプラグインを名指さないこと |
 | 写し | `COPIES`（定型文の照合元）のキーの語を持つ配布文書（plugins/ 配下の Markdown）が，定型文を一字違わず持つこと．30字以上の同じ断片（句点・セミコロン・コロン・ダッシュで切った単位）が，`COPIES` に載らないまま二つ以上の配布文書に現れないこと |
 | 配布文書 | 所有者の固有名・日付が無いこと．`ENV_EXEMPT` が挙げる文書を除く配布文書に，実行環境に固有の語（`ENV_WORDS` が挙げる語）が無いこと |
 | 公開しない語 | 手元の控え（scan.py の `PRIVATE_TERMS` が指す，リポジトリに入れないファイル）が挙げる語が，リポジトリに入るどのファイルにも，コミットメッセージにも無いこと．控えの無い環境（CI 等）では検査しない |

@@ -1,6 +1,6 @@
 # ops
 
-ローカル環境の運用として，長時間走るプログラムの起動・監視・状況照会・完了報告，Remote Control の常駐，Claude Code 自身が残す痕跡の掃除を担うスキル群．
+長く走るプログラムの起動と監視，Remote Control の常駐，Claude Code の履歴の掃除を担う．
 
 ## 導入
 

@@ -1,7 +1,7 @@
 {
   "name": "blueprint",
   "version": "0.7.0",
-  "description": "プロジェクトの方針を議論して固めて .ledger/ に記録し，実装と照合する工程スキル群．",
+  "description": "プロジェクトの方針を議論して固め，実装がそれに沿っているかを確かめる．",
   "author": {
     "name": "tomoking2004"
   },

@@ -1,7 +1,7 @@
 {
   "name": "issue",
   "version": "0.1.0",
-  "description": "issue の下書きを確かめて整え，承認の後に GitHub へ issue を立てるスキル．",
+  "description": "issue の下書きを整え，承認の後に GitHub へ立てる．",
   "author": {
     "name": "tomoking2004"
   },

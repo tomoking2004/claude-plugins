@@ -1,7 +1,7 @@
 {
   "name": "refine",
   "version": "0.9.0",
-  "description": "美の基準（BEAUTY.md）を定義し，成果物を媒体ごとに最も美しい確定版へ仕上げるスキル群．",
+  "description": "美の基準に照らして，コードと文書を最も美しい確定版へ仕上げる．",
   "author": {
     "name": "tomoking2004"
   },

@@ -6,7 +6,42 @@ Claude と Claude Code との仕事を，確かで心地よいものにするプ
 
 ## プラグイン
 
-プラグインは，[plugins/](plugins/) 直下のディレクトリに一つずつ入っている．役目・導入・使い方は，それぞれの README.md が述べる．
+プラグインは，[plugins/](plugins/) 直下のディレクトリに一つずつ入っている．各プラグインの README.md が，導入と使い方を述べる．
+
+### 方針と記録
+
+- [blueprint](plugins/blueprint/)：プロジェクトの方針を議論して固め，実装がそれに沿っているかを確かめる．
+- [ledger](plugins/ledger/)：決めたことと確かめた事実を，承認した分だけ .ledger/ に記録して整え，会話の始まりに要る分を Claude へ渡す．
+
+### 分担と引き継ぎ
+
+- [crew](plugins/crew/)：大きな仕事を，エージェントへ任せる部分と Claude 自身に残す部分に分ける．
+- [baton](plugins/baton/)：会話が長くなったら，新しいセッションへ移ることを勧め，そのまま貼れる引き継ぎ文を渡す．
+
+### 制作と仕上げ
+
+- [assignment](plugins/assignment/)：大学の課題を，出題文・採点基準に照らして過不足なく仕上げる．
+- [refine](plugins/refine/)：美の基準に照らして，コードと文書を最も美しい確定版へ仕上げる．
+
+### 公開と報告
+
+- [capstone](plugins/capstone/)：プロジェクト全体を仕上げ，変更を意味単位のコミットに分け，版を定めて公開まで進める．
+- [issue](plugins/issue/)：issue の下書きを整え，承認の後に GitHub へ立てる．
+
+### 実行と運用
+
+- [ops](plugins/ops/)：長く走るプログラムの起動と監視，Remote Control の常駐，Claude Code の履歴の掃除を担う．
+
+### スキルの作成と修正
+
+- [forge](plugins/forge/)：同じ役目の既存のものを調べて比べてから，新しいプラグインやスキルを作る．
+- [heal](plugins/heal/)：スキルの失敗を診断して定義を直すか issue の文面にし，定義全体の重複と食い違いも解消する．
+
+### キャラクター
+
+- [fox](plugins/fox/)：Claude とその分身（サブエージェント）が働く様子を，ドット絵のキツネでパネルに映す．
+- [finch](plugins/finch/)：Claude とその分身（サブエージェント）が働く様子を，ドット絵のキンカチョウでパネルに映す．
+- [theater](plugins/theater/)：キャラクターのプラグインが絵を映すための土台．キャラクターを導入すると併せて入り，単体では何も映らない．
 
 ## 導入
 

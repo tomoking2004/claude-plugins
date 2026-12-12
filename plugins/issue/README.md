@@ -1,6 +1,6 @@
 # issue
 
-issue の下書きを確かめて整え，承認の後に GitHub へ issue を立てるスキル．
+issue の下書きを整え，承認の後に GitHub へ立てる．
 
 ## 導入
 

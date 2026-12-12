@@ -1,6 +1,6 @@
 # theater
 
-Claude とその分身（サブエージェント）が働く様子を，キャラクターのドット絵でパネルに映す仕組み．絵はキャラクターのプラグインが持ち寄る．
+キャラクターのプラグインが絵を映すための土台．キャラクターを導入すると併せて入り，単体では何も映らない．
 
 ## 導入
 
@@ -21,7 +21,7 @@ theater だけを導入しても，何も映らない．キャラクターのプ
 4. `hooks/` にモジュールを置き，`hooks/hooks.json` で名指す．モジュールは，セッションの開始時に `$.theater.join` を呼ぶ．
 5. Claude Code 専用の印として，theater の `bin/theater-claude-code-only` と同じ形のファイルを `bin/<名前>-claude-code-only` に置く．プラグインの最上位に `bin/` があると，Claude はそのプラグインを追加できない．
 6. `claude plugin validate <キャラクターのディレクトリ>` で読み込みを確かめる．キャラクターを `plugins/theater` と同じ親ディレクトリ（`plugins/`）に置き，その親を `claude --plugin-dir` に渡すと，手元の版が読み込まれる．
-7. このマーケットプレイスに加えるなら，一覧（`.claude-plugin/marketplace.json`）に載せ，README を書く．`scripts/scan.py` の `CLAUDE_CODE_ONLY` に名前を足す．実行環境に固有の語（同じ scan.py の `ENV_WORDS` が挙げる語）を使う文書があれば，そのパスを `ENV_EXEMPT` に足し，理由をコメントに残す．README の形は `docs/conventions.md` の「構成」が，scan.py の走査は `docs/development.md` の「不変条件の走査」が定める．
+7. このマーケットプレイスに加えるなら，キャラクターの README を書き，プラグインを `.claude-plugin/marketplace.json` と最上位の README.md の「プラグイン」の節に載せる．`scripts/scan.py` の `CLAUDE_CODE_ONLY` に名前を足す．実行環境に固有の語（同じ scan.py の `ENV_WORDS` が挙げる語）を使う文書があれば，そのパスを `ENV_EXEMPT` に足し，理由をコメントに残す．README の形は `docs/conventions.md` の「構成」が，scan.py の走査は `docs/development.md` の「不変条件の走査」が定める．
 
 次の決まりは，[DESIGN.md](DESIGN.md) の各節が定める．
 

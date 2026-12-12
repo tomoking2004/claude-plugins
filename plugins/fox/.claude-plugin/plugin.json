@@ -1,7 +1,7 @@
 {
   "name": "fox",
   "version": "0.3.0",
-  "description": "Claude とその分身（サブエージェント）が働く様子を，ドット絵のキツネでパネルに映す．待ち時間を楽しく過ごすためのもの．",
+  "description": "Claude とその分身（サブエージェント）が働く様子を，ドット絵のキツネでパネルに映す．",
   "author": {
     "name": "tomoking2004"
   },
