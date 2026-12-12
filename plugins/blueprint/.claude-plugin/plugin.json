@@ -1,6 +1,6 @@
 {
   "name": "blueprint",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "プロジェクトの方針を議論して固め，実装がそれに沿っているかを確かめる．",
   "author": {
     "name": "tomoking2004"
