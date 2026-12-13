@@ -26,7 +26,7 @@ Claude と Claude Code との仕事を，確かで心地よいものにするプ
 ### 公開と報告
 
 - [capstone](plugins/capstone/)：プロジェクト全体を仕上げ，変更を意味単位のコミットに分け，版を定めて公開まで進める．
-- [issue](plugins/issue/)：issue の下書きを整え，承認の後に GitHub へ立てる．
+- [issue](plugins/issue/)：他人のソフトウェアの不具合に気づいて issue の材料を集め，下書きを整えて，承認の後に GitHub へ立てる．
 
 ### 実行と運用
 

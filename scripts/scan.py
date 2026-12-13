@@ -83,7 +83,7 @@ BUILTIN_COMMANDS = {
 # 分からない．
 SKILL_VERBS = {
     "check", "clean", "commit", "complete", "discuss", "distill",
-    "divide", "draft", "file", "heal", "refine", "release", "run", "tidy",
+    "divide", "draft", "file", "flag", "heal", "refine", "release", "run", "tidy",
     "update", "verify", "write",
 }
 SKILL_OBJECT = re.compile(r"[a-z]+(-[a-z]+)*", re.ASCII)
