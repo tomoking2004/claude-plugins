@@ -41,9 +41,11 @@ function Start-Remote {
 }
 
 function Uninstall-Remote {
-    if (-not (Test-Path -LiteralPath $root)) { return }
+    # ~\claude-remote\ が先に消えていても，登録は外す．
+    $exists = Test-Path -LiteralPath $root
+    $folders = if ($exists) { Get-ChildItem -LiteralPath $root -Directory | Where-Object Name -ne 'bin' } else { @() }
     $ids = @()
-    foreach ($folder in Get-ChildItem -LiteralPath $root -Directory | Where-Object Name -ne 'bin') {
+    foreach ($folder in $folders) {
         $ids += Read-Text (Join-Path $folder.FullName 'pid')
         # 使われていて消せないファイルは，見張り役が止まったあと，最後にまとめて消す．
         Remove-Item -LiteralPath $folder.FullName -Recurse -Force -ErrorAction SilentlyContinue
@@ -62,7 +64,7 @@ function Uninstall-Remote {
     if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $task -Confirm:$false
     }
-    Remove-Item -LiteralPath $root -Recurse -Force
+    if ($exists) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
 
 function Undo-Stop {

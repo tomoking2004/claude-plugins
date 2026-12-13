@@ -83,7 +83,7 @@ kick() {
 }
 
 uninstall() {
-    [ -d "$root" ] || return 0
+    # ~/claude-remote/ が先に消えていても，登録は外す（フォルダが無ければ，下の for は `[ -e ]` で何も拾わない）．
     pids= names=
     for d in "$root"/*/; do
         d=${d%/}
