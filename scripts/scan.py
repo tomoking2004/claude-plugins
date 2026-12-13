@@ -83,7 +83,8 @@ BUILTIN_COMMANDS = {
 # 分からない．
 SKILL_VERBS = {
     "check", "clean", "commit", "complete", "discuss", "distill",
-    "divide", "draft", "file", "flag", "heal", "refine", "release", "run", "tidy",
+    "divide", "draft", "file", "flag", "heal", "refine", "release", "run", "script",
+    "tidy",
     "update", "verify", "write",
 }
 SKILL_OBJECT = re.compile(r"[a-z]+(-[a-z]+)*", re.ASCII)
@@ -226,7 +227,7 @@ COPIES = {
 # これより短い一致は，語句の偶然の一致と見分けがつかない．
 COPY_MIN = 30
 # 写しの件数の控え．キーの語ごと書き換えた写しは照合を逃れ，件数の減りにだけ現れる．
-COPY_TOTAL = 166
+COPY_TOTAL = 167
 
 DATE = re.compile(r"(?<!\d)20\d{2}[-/年]\d{1,2}")
 # 環境語を許す配布文書．ops は環境の操作そのものを担い，commit-changes・

@@ -1,12 +1,12 @@
 {
   "name": "forge",
   "version": "0.3.1",
-  "description": "同じ役目の既存のものを調べて比べてから，新しいプラグインやスキルを作る．",
+  "description": "プラグインやスキルを，作る前は同じ役目の既存のものと比べて設計し，作った後は毎回同じ作業をスクリプトへ移して軽くする．",
   "author": {
     "name": "tomoking2004"
   },
   "repository": "https://github.com/tomoking2004/claude-plugins",
   "license": "MIT",
-  "keywords": ["claude-code", "skills", "meta", "skill-authoring"],
+  "keywords": ["claude-code", "skills", "meta", "skill-authoring", "token-efficiency"],
   "dependencies": ["heal@tomoking2004"]
 }

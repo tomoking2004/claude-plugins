@@ -1,14 +1,14 @@
 # forge
 
-同じ役目の既存のものを調べて比べてから，新しいプラグインやスキルを作る．
+プラグインやスキルを，作る前は同じ役目の既存のものと比べて設計し，作った後は毎回同じ作業をスクリプトへ移して軽くする．
 
 ## 導入
 
 手順はマーケットプレイスの README（リポジトリ最上位の README.md）が定める．
 
-- **対応先**：Claude Code と Claude．チャットでは，/forge:distill-skill の調査から試しの入力を書くまでを行える——実行評価は Claude Code で行う．
+- **対応先**：Claude Code と Claude．チャットでは，/forge:distill-skill の調査から試しの入力を書くまでを行える——実行評価は Claude Code で行う．/forge:script-skill は，実行の記録を読むので Claude Code だけで使える．
 - **依存先**：heal
-- **併せて要るもの**：Anthropic 公式の skill-creator．実行評価の委譲先で，依存には宣言していない．無ければ次で導入する．
+- **併せて要るもの**：/forge:distill-skill には Anthropic 公式の skill-creator，/forge:script-skill には Python 3．skill-creator は実行評価の委譲先で，依存には宣言していない．無ければ次で導入する．
 
 ```text
 /plugin install skill-creator@claude-plugins-official
@@ -17,3 +17,5 @@
 ## 使い方
 
 新しいプラグインやその部品（スキル・フック・画面拡張）を作るときは，書き始める前に /forge:distill-skill を使う．/forge:distill-skill と名指さなくても発動する．類似の既存のものを調べて比べ，取捨を決めて起草し，スキルならそのあと実行評価を skill-creator へ委譲する．既にあるものを，外部の同じ役目のものと比べ直すときにも使う．
+
+作ったスキル・フック・CLAUDE.md の手順を軽くしたいときは /forge:script-skill を使う．実行の記録（`~/.claude/projects/` の会話の記録）から，実行のたびに同じ形で繰り返される作業を測って見つけ，スクリプトへ移す．移す前と後の出力を突き合わせて同じことを確かめ，減ったトークンを記録から測る．判断の要る作業は Claude に残し，承認を挟む段は承認ごと残す．
