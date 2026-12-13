@@ -28,7 +28,7 @@ description: 外から繋ぐマシンで Remote Control（rc）の server mode �
    - 起動の直後に，`Session failed: Process exited with error` の1行が `debug.log` か claude の画面に出ることがある．server が前に動かしていた会話を引き取り直そうとして断られたもの（409 `session_not_active`）で，server はそのあと待機に戻る——この1行だけで失敗と読まない．
    - スマホのアプリで新しいセッションを作るときに，このマシンを選べること．選んで会話を一つ作ってもらう——server は会話が無いうちはセッションの一覧に出ず，できた会話の画面に出るのは `NAME` でなくマシンの名前である．
    - 最後の `start` の行の `pid=` の claude を強制終了し，1分以内に次の `start` の行と，それより後の `[bridge:init] Registered` の行が出ること．そのあと，作った会話にスマホからメッセージを送り，続けられることをユーザーに確かめてもらう．
-   - `/config` の「Push when Claude decides」が有効か——設定のキー `agentPushNotifEnabled` を，`~/.claude/settings.json`・プロジェクトの `.claude/settings.json`・`.claude/settings.local.json` の順に読み，値のある最後のものに従う．どこにも無ければ無効である．読めないときだけ，ユーザーに見てもらう．無効なら，ジョブの完了の通知がスマホへ届かないと伝える．
+   - `/config` の「Push when Claude decides」が有効か——設定のキー `agentPushNotifEnabled` を，`~/.claude/settings.json`・プロジェクトの `.claude/settings.json`・`.claude/settings.local.json` の順に読み，値のある最後のものに従う．どこにも無ければ `~/.claude.json` の同じキー（古い版の置き場）に従い，そこにも無ければ無効である．読めないときだけ，ユーザーに見てもらう．無効なら，ジョブの完了の通知がスマホへ届かないと伝える．
 6. **使い方を伝える**：
    - rc で続けたい会話は，スマホのアプリか claude.ai/code で，このマシンの server に新しいセッションとして作る．スマホのアプリでは，新しいセッションを作るときにこのマシンを選ぶ．VS Code や端末の `claude` で始めた会話は，見張り役の外にある（下の「ほかの入口で始めた会話」）．
    - 学習などは，その会話で /ops:run-job に分離の形で起動させる．claude が起動し直されると待ちと完了の通知は失われるが，ジョブは残り，結末は /ops:check-job がログから答える．
