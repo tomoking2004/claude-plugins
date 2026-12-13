@@ -1,6 +1,6 @@
 {
   "name": "issue",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "他人のソフトウェアの不具合に気づいて issue の材料を集め，下書きを整えて，承認の後に GitHub へ立てる．",
   "author": {
     "name": "tomoking2004"
