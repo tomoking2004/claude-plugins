@@ -8,5 +8,5 @@
   "repository": "https://github.com/tomoking2004/claude-plugins",
   "license": "MIT",
   "keywords": ["claude-code", "skills", "meta", "skill-authoring", "token-efficiency"],
-  "dependencies": ["heal@tomoking2004"]
+  "dependencies": ["heal@tomoking2004", "refine@tomoking2004"]
 }
