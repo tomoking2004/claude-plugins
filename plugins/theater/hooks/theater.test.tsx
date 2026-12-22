@@ -206,11 +206,18 @@ const world = (on: On, usage = { tokens: 10_000 }) => {
   })
   const agents: AgentInfo[] = []
   on('agent.list', () => ({ value: agents }))
-  // `calls` は一言を頼まれた回数，`prompt` は最後に読まされた依頼の文．
-  const labels = { text: 'README の校正', isAnswered: true, calls: 0, prompt: '' }
-  on('model.complete', (_, e) => {
+  // `calls` は一言を頼まれた回数，`prompt` は最後に読まされた依頼の文．答えるのは，`ready` を待ってから．
+  const labels = {
+    text: 'README の校正',
+    isAnswered: true,
+    calls: 0,
+    prompt: '',
+    ready: Promise.resolve(),
+  }
+  on('model.complete', async (_, e) => {
     labels.calls += 1
     labels.prompt = e.prompt
+    await labels.ready
 
     return {
       value: labels.isAnswered
@@ -620,6 +627,23 @@ test('スラッシュコマンドでは，打った行とコマンドの説明�
   await command($, 'docs:polish', '表を直して')
   await clock.settle()
   expect(await captions($)).toEqual(['/docs:polish 表を直して'])
+})
+
+test('一言を待つ間に会話が替わったら，前の会話の一言は付けない', ONE, async ($, on) => {
+  const { clock, labels } = world(on)
+  await start($)
+  for (const source of ['clear', 'resume', 'fork'] as const) {
+    let answer = () => {}
+    labels.ready = new Promise(resolve => (answer = resolve))
+    const { calls } = labels
+    await say($, '前の依頼')
+    await clock.advance(1)
+    expect(labels.calls).toBe(calls + 1)
+    await $.classic.SessionStart({ source })
+    answer()
+    await clock.settle()
+    expect(await captions($)).toEqual([''])
+  }
 })
 
 test('絵は演者の数によらず同じ大きさで，入力欄の上のパネルでは一段，最小化した小さな形では二段小さい', ONE, async ($, on) => {

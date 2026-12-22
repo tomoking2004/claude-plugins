@@ -372,7 +372,8 @@ const descriptionOf = async ($: EngineInterface, name: string): Promise<string> 
   return cast.flat(commands.find(command => command.name === name)?.description ?? '')
 }
 
-let labelings = 0 // 一言を頼んだ回数
+// 最後に頼んだ一言の番号．会話が替わったときも進めて，前の会話で頼んだ一言を捨てる．
+let labelings = 0
 
 /**
  * 本体の一言を付け替える．新しい一言が届くまでは，前の一言を出しておく．モデルが答えないか，一言を
@@ -403,7 +404,7 @@ const relabel = async (
   // 1行目が幅を超えるか `SENTENCE_END` に当たる返事は，依頼そのものに答えたとみなして捨てる．
   const isLabel =
     line !== '' && cast.widthOfText(line) <= LABEL_WIDTH && !SENTENCE_END.test(line)
-  // 待つ間に次の依頼が届いていたら，古い答えは捨てる．
+  // 待つ間に次の依頼が届くか会話が替わっていたら，古い答えは捨てる．
   if (turn === labelings) {
     const label = isLabel ? line : request.slice(0, PROMPT_LIMIT)
     await change($, was => cast.relabeled(was, cast.MAIN, label))
@@ -634,12 +635,14 @@ export const register: Register = on => {
 
   on('classic.SessionStart', async ($, e, next) => {
     if (e.source === 'clear') {
+      labelings += 1
       await change($, () => cast.EMPTY)
       await update($, cache, () => null)
     }
     // 開き直した会話のキャッシュは，期限切れと告げられたときだけ，切れたと分かる．本体が眠る描画に間に合うよう，
     // 寿命を先に置く．
     if (e.source === 'resume' || e.source === 'fork') {
+      labelings += 1
       const now = await $.clock.now()
       const isExpired = e.prompt_cache_likely_expired === true
       await update($, cache, () => (isExpired ? cast.lapsed(now) : null))
