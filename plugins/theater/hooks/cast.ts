@@ -242,9 +242,12 @@ export const widthOfText = (text: string): number =>
 
 const ELLIPSIS = '…' // 一言を切った印
 
+/** 文を1行に詰める． */
+export const flat = (text: string): string => text.split(/\s+/).join(' ').trim()
+
 /** 絵の下に書く一言を1行に詰め，幅（`widthOfText` の数え方）に収まらなければ，切った印まで含めて収まるよう切る． */
 export const brief = (label: string, width: number): string => {
-  const line = label.split(/\s+/).join(' ').trim()
+  const line = flat(label)
   if (widthOfText(line) <= width) return line
 
   let spent = widthOfText(ELLIPSIS)

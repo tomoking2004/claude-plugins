@@ -1,4 +1,4 @@
-import type { AgentInfo, ModelUsage, On, TurnUsage } from 'claude-code'
+import type { AgentInfo, CommandInfo, ModelUsage, On, TurnUsage } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, Plugin } from 'claude-code/testing'
 
@@ -172,12 +172,14 @@ const nameOf = (source: string) => source.match(/([a-z0-9-]+)\.svg<\/title>/)?.[
 const whoOf = (source: string) => source.match(/sprites\/([a-z]+)\/[a-z0-9-]+\.svg<\/title>/)?.[1]
 
 /**
- * エンジンの代わり：プラグインが呼ぶ時計・コマンドの登録・パネル・保存した値・ファイル・コンテキストの量・
+ * エンジンの代わり：プラグインが呼ぶ時計・コマンドの登録と一覧・パネル・保存した値・ファイル・コンテキストの量・
  * エージェントの一覧・小さなモデルに答える．`callIds` は，ツールの呼び出しの id を呼ばれた順に控える．
  */
 const world = (on: On, usage = { tokens: 10_000 }) => {
   const clock = mock.clock(on, { now: 100_000 })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
+  const commands: CommandInfo[] = []
+  on('command.list', () => ({ value: commands }))
   // `reason` が空なら置かれ，そうでなければ，その理由で置かれない．`titles` は開いたパネルの題．
   const pane = { reason: '', titles: [] as string[] }
   on('ui.open', (_, e) => {
@@ -263,7 +265,7 @@ const world = (on: On, usage = { tokens: 10_000 }) => {
     }
   })
 
-  return { clock, usage, agents, labels, pane, step, callIds, stored }
+  return { clock, usage, agents, commands, labels, pane, step, callIds, stored }
 }
 
 /** 要求1件の使用量．`written` は寿命ごとにキャッシュへ書いた量，`read` は読んだ量． */
@@ -313,6 +315,13 @@ const captions = async ($: Engine) => {
 /** ユーザーが文を送る． */
 const say = async ($: Engine, text: string) => {
   await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+  await $.classic.UserPromptSubmit({ prompt: text })
+}
+
+/** ユーザーがスラッシュコマンド（`/<name> <args>`）を送る． */
+const command = async ($: Engine, name: string, args = '') => {
+  const text = `/${name} ${args}`.trim()
+  await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' }, command: { name, args } })
   await $.classic.UserPromptSubmit({ prompt: text })
 }
 
@@ -584,6 +593,33 @@ test('画面が依頼の文に足した段は，一言に使わない', ONE, asy
   await say($, '表を足して <my-tag>例</my-tag>')
   await clock.settle()
   expect(await captions($)).toEqual(['表を足して <my-tag>例</my-tag>'])
+})
+
+test('スラッシュコマンドでは，打った行とコマンドの説明から一言を付ける', ONE, async ($, on) => {
+  const { clock, commands, labels } = world(on)
+  commands.push({ name: 'docs:polish', description: '文書を\n仕上げる．', source: 'plugin' })
+  await start($)
+  await command($, 'docs:polish', 'README の\n見出しを直して')
+  await clock.settle()
+  // どちらも1行に詰める．
+  expect(labels.prompt).toBe('/docs:polish README の 見出しを直して\n文書を 仕上げる．')
+  expect(await captions($)).toEqual(['README の校正'])
+
+  // 引数が無くても，何を頼んだかが説明から読める．
+  await command($, 'docs:polish')
+  await clock.settle()
+  expect(labels.prompt).toBe('/docs:polish\n文書を 仕上げる．')
+
+  // 一覧に無いコマンドでは，打った行だけを読ませる．
+  await command($, 'tidy')
+  await clock.settle()
+  expect(labels.prompt).toBe('/tidy')
+
+  // モデルが答えなければ，打った行だけを一言にする（説明は入れない）．
+  labels.isAnswered = false
+  await command($, 'docs:polish', '表を直して')
+  await clock.settle()
+  expect(await captions($)).toEqual(['/docs:polish 表を直して'])
 })
 
 test('絵は演者の数によらず同じ大きさで，入力欄の上のパネルでは一段，最小化した小さな形では二段小さい', ONE, async ($, on) => {
@@ -1300,16 +1336,16 @@ test('本体は，ユーザー自身の依頼のたびに別の個体へ替わ�
     main = next
   }
 
-  // 機械が入れた番と，スラッシュコマンドの入力では替わらない．
+  // 機械が入れた番では替わらない．
   await notify($, '知らせ')
   expect((await who())[0]).toBe(main)
-  await $.prompt.submit({
-    text: '/compact',
-    wait: false,
-    origin: { kind: 'composer' },
-    command: { name: 'compact', args: '' },
-  })
-  expect((await who())[0]).toBe(main)
+
+  // スラッシュコマンドも依頼なので，替わる．
+  await command($, 'docs:polish')
+  const [switched] = await who()
+  expect(LEADS).toContain(switched)
+  expect(switched).not.toBe(main)
+  main = switched
 
   // 働いている分身の個体へは替わらない．2体が残りの個体を持っていれば，替わらない．
   await $.classic.SubagentStart({ agent_id: 'a1', agent_type: 'Explore' })
