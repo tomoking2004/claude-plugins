@@ -1,4 +1,4 @@
-/** 演者の役割．`rest`（眠る）は，働き終えた演者が取る． */
+/** 演者の役割．`rest`（眠る）は，働いていない演者が取る． */
 export type TheaterRole = 'think' | 'research' | 'write' | 'run' | 'watch' | 'call' | 'rest'
 
 /** パネルに映る1体．本体の `id` は `main`，分身の `id` はエージェントとしての id． */
@@ -14,7 +14,7 @@ export type TheaterActor = {
   queued: TheaterRole | null
   /** ユーザーの返事か許可を待つたびに1つ入る印．1つでもあれば「呼ぶ」．待っていたツールが終わると外れる． */
   asks: string[]
-  /** 返答を終えて止まっている（本体だけ）． */
+  /** 返答を終えたか，会話を開き直したかで，止まっている（本体だけ）． */
   isIdle: boolean
   /** 仕事を終えた（分身だけ）．次の依頼が届くまで列に残る． */
   isDone: boolean
@@ -31,7 +31,10 @@ export type TheaterActor = {
 /** パネルに映る全員と，本体の眠気の段階（0〜3）． */
 export type TheaterCast = { actors: TheaterActor[]; sleepiness: number }
 
-/** 本体の要求がプロンプトのキャッシュを最後に保った時刻（`at`．要求を送った時刻）と，そこから保たれる長さ（`lifetime`．ms）． */
+/**
+ * 本体の要求がプロンプトのキャッシュを最後に保った時刻（`at`．要求を送った時刻）と，そこから保たれる長さ（`lifetime`．ms）．
+ * 会話を開き直して，切れたとだけ分かっているときは，`at` が開き直した時刻，`lifetime` が0になる．
+ */
 export type TheaterCache = { at: number; lifetime: number }
 
 /** 絵を持ち寄るキャラクター．演者はみな，パネルに映すキャラクターの絵で映る．キャラクターが個体を持てば，演者ごとに個体が付く． */

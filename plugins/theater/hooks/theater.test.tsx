@@ -1066,6 +1066,61 @@ test('眠りの深さの行は端末でも書き，見守る間と，寿命が�
   expect(await captions($)).toEqual([''])
 })
 
+test('開き直した会話では，本体が返答を待って眠り，期限切れと告げられたときだけ深く眠る', FLOCK, async ($, on) => {
+  const { clock, step } = world(on)
+  await start($)
+  const names = async () => (await actors($)).map(actor => nameOf(actor.source))
+  // 起動では「考える」で始まる．
+  await $.classic.SessionStart({ source: 'startup' })
+  expect((await actors($)).map(actor => actor.alt)).toEqual(['本体：考える'])
+
+  for (const source of ['resume', 'fork'] as const) {
+    // 前の会話の分身と一言と寿命は，開き直した会話に残さない．
+    await say($, '前の依頼')
+    await clock.settle()
+    await $.classic.SubagentStart({ agent_id: 'a1', agent_type: 'Explore' })
+    step.usage = spent({ '1h': 100 })
+    await request($)
+    await $.classic.SessionStart({ source, context_tokens: 1000, prompt_cache_likely_expired: false })
+    expect((await actors($)).map(actor => actor.alt)).toEqual(['本体：眠る'])
+    expect(await names()).toEqual(['main-rest'])
+    // 期限内なら，寿命は分からないので，行は出ない．
+    expect(await captions($)).toEqual([''])
+
+    await $.classic.SessionStart({ source, context_tokens: 1000, prompt_cache_likely_expired: true })
+    expect(await names()).toEqual(['main-deep'])
+    expect(await captions($)).toEqual(['', '深く眠っている．'])
+  }
+
+  // 話しかけると起き，次の要求からは，その寿命を数える．
+  await say($, '次の依頼')
+  expect((await actors($)).map(actor => actor.alt)).toEqual(['本体：考える'])
+  step.usage = spent({ '5m': 100 })
+  await request($)
+  await rest($)
+  expect((await captions($)).at(-1)).toBe('深く眠るまで，あと5分．')
+})
+
+test('開き直した本体の眠気は，開き直した会話の量で決まる', FLOCK, async ($, on) => {
+  world(on)
+  await start($)
+  await $.classic.SessionStart({ source: 'resume', context_tokens: 160_000 })
+  // 眠る絵は眠気を描き分けないので，本体が分身を見守る絵で確かめる．
+  await $.classic.SubagentStart({ agent_id: 'a1', agent_type: 'Explore' })
+  expect(nameOf((await actors($))[0]?.source ?? '')).toMatch(/^main-watch(-bath)?-2$/)
+})
+
+test('切れたとだけ分かっている寿命は残りが0分で，次の要求には引き継がない', () => {
+  const lapsed = cast.lapsed(1_000)
+  expect(cast.minutesLeft(lapsed, 1_000)).toBe(0)
+  expect(cast.untilNextMinute(lapsed, 1_000)).toBe(undefined)
+  const { ephemeral_5m_input_tokens: _5m, ephemeral_1h_input_tokens: _1h, ...unnamed } = spent({ '5m': 100 })
+  for (const usage of [unnamed, spent({}, 500), spent({}), null]) {
+    expect(cast.cached(lapsed, usage, 2_000)).toBe(null)
+  }
+  expect(cast.cached(lapsed, spent({ '1h': 50 }), 2_000)).toEqual({ at: 2_000, lifetime: 60 * 60_000 })
+})
+
 test('省いた演者の断りと眠りの深さの行が両方あれば，断りを先に書く', DENSE, async ($, on) => {
   const { step } = world(on)
   await start($)

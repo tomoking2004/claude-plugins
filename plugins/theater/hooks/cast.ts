@@ -153,6 +153,15 @@ export const woken = (cast: Cast, now: number): Cast =>
 export const stopped = (cast: Cast): Cast =>
   altered(cast, MAIN, actor => ({ ...actor, queued: null, asks: [], isIdle: true }))
 
+/**
+ * 会話を開き直した：列を本体1体に戻し，ユーザーの依頼を待つので眠らせる．眠気は，その会話の
+ * コンテキストのトークン数（`tokens`）から決める．
+ */
+export const reopened = (tokens: number | undefined): Cast => ({
+  ...stopped(EMPTY),
+  sleepiness: sleepinessOf(tokens),
+})
+
 /** 終了の出来事を取りこぼした分身（`ended`）と，長く動いていない分身を，終えた扱いにする． */
 export const swept = (cast: Cast, ended: readonly string[], now: number): Cast => ({
   ...cast,
@@ -271,21 +280,26 @@ const ONE_HOUR_MS = 60 * MINUTE_MS
 /**
  * 本体の要求1件（`at` に送った）が，キャッシュをいつまで保つか．書いたなら，その寿命（両方に書いたなら
  * 短い方）．読むだけなら，前と同じ長さの寿命を，送った時刻から改めて持つ．使用量が届かないか，どちらもしていなければ，
- * 前のままにする．
+ * 前のままにする．ただし，切れたとだけ分かっている寿命（`lapsed`．長さは0）は，要求のあとも切れたままかが
+ * 分からないので，引き継がない．
  */
 export const cached = (was: Cache | null, usage: TurnUsage | null, at: number): Cache | null => {
-  if (usage === null) return was
+  const kept = was?.lifetime === 0 ? null : was
+  if (usage === null) return kept
   const lifetime =
     (usage.ephemeral_5m_input_tokens ?? 0) > 0
       ? FIVE_MINUTES_MS
       : (usage.ephemeral_1h_input_tokens ?? 0) > 0
         ? ONE_HOUR_MS
         : usage.cache_read_input_tokens > 0
-          ? was?.lifetime
+          ? kept?.lifetime
           : undefined
 
-  return lifetime === undefined ? was : { at, lifetime }
+  return lifetime === undefined ? kept : { at, lifetime }
 }
+
+/** 切れたとだけ分かっている寿命．長さが分からないので，0とする． */
+export const lapsed = (now: number): Cache => ({ at: now, lifetime: 0 })
 
 /** キャッシュが切れるまでの残り（分．切り上げる）．切れていれば0． */
 export const minutesLeft = (cache: Cache, now: number): number =>

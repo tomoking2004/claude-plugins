@@ -63,7 +63,7 @@ const ENDED = ['completed', 'failed', 'killed']
 const CHOSEN = 'lead'
 
 const state = atom({ plugin: 'theater', key: 'cast' } as const, cast.EMPTY, { shape: 'cast-3' })
-// 本体の要求が，プロンプトのキャッシュを最後に保った時刻と寿命．まだ分からなければ null．
+// 本体のプロンプトのキャッシュの寿命（中身は `TheaterCache` が述べる）．まだ分からなければ null．
 const cache = atom({ plugin: 'theater', key: 'cache' } as const, null, { shape: 'cache-1' })
 
 // ── キャラクター ─────────────────────────────────────
@@ -636,6 +636,14 @@ export const register: Register = on => {
     if (e.source === 'clear') {
       await change($, () => cast.EMPTY)
       await update($, cache, () => null)
+    }
+    // 開き直した会話のキャッシュは，期限切れと告げられたときだけ，切れたと分かる．本体が眠る描画に間に合うよう，
+    // 寿命を先に置く．
+    if (e.source === 'resume' || e.source === 'fork') {
+      const now = await $.clock.now()
+      const isExpired = e.prompt_cache_likely_expired === true
+      await update($, cache, () => (isExpired ? cast.lapsed(now) : null))
+      await change($, () => cast.reopened(e.context_tokens))
     }
 
     return next(e)
