@@ -259,7 +259,7 @@ ENV_WORDS = re.compile(
 )
 # Claude Code 専用のプラグイン．プラグインの最上位の bin/ が Claude への追加を止める．
 CLAUDE_CODE_ONLY = {
-    "baton", "blueprint", "capstone", "crew", "finch", "fox", "issue", "ledger",
+    "baton", "blueprint", "capstone", "crew", "finch", "fox", "ledger",
     "ops", "theater",
 }
 # 最上位の README の「プラグイン」の節の外と docs/ の文書が名指してよいプラグイン．
