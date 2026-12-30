@@ -6,7 +6,7 @@
 
 手順はマーケットプレイスの README（リポジトリ最上位の README.md）が定める．
 
-- **対応先**：Claude Code と Claude．チャットで使えるのは /issue:flag-bug で，issue の文面と送り先のリンクを出すところまでを行う．/issue:file-issue は，issue を立てるのに GitHub CLI（`gh`）を使うので，Claude Code だけで使える——`gh` を入れ，`gh auth login` を済ませておく．
+- **対応先**：Claude Code と Claude．issue を立てる /issue:file-issue は GitHub CLI（`gh`）を使うので，`gh` を入れて `gh auth login` を済ませた環境で使う．`gh` を使えない環境（チャットなど）では，/issue:flag-bug が issue の文面と送り先のリンクを出すところまでを行う．
 - **依存先**：heal
 
 ## 使い方
