@@ -31,6 +31,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# release-version の release.py も，このファイルの部品を使う．
+
 SUBJECT_AIM, LINE_LIMIT = 50, 72
 SHOWN = 20  # 一つのコミットに出す，私的な語の当たりの数
 BODY_SHOWN = 8000  # issue の本文に出す字数
