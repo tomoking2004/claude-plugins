@@ -1,7 +1,7 @@
 ---
 name: release-version
 description: リリース単位（単一パッケージか monorepo か）を判定し，SemVer で新バージョンを定め（マニフェストと全参照箇所を整合），bump コミット・タグ・About 欄・GitHub Release の文面を提案し，承認後に push と公開まで一気に実行する．「リリースして」「公開して」「バージョンを上げて」など版を公にすることを求められたときに使う．記録するだけなら /capstone:commit-changes を使う．
-allowed-tools: Bash(git log *) Bash(gh repo view *) Bash(gh release view *)
+allowed-tools: Bash(git log *) Bash(gh api --paginate *) Bash(gh release view *)
 ---
 
 対象：リリース単位（単一パッケージ，またはマルチパッケージ（独立にバージョン管理される monorepo）の各パッケージ）と，その版を公にする一式——マニフェストのバージョン・bump コミット・タグ・GitHub Release・About 欄．
@@ -20,7 +20,7 @@ allowed-tools: Bash(git log *) Bash(gh repo view *) Bash(gh release view *)
 
 ## デフォルトブランチ
 
-!`gh repo view --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null | grep '' || echo "（取得不可——origin なしか gh が使えない）"`
+!`gh api --paginate 'repos/{owner}/{repo}' --jq '{default_branch}' 2>/dev/null | grep '"default_branch"' || echo "（取得不可——origin なしか gh が使えない）"`
 
 ## 既存タグ一覧（日付の新しい順に20件まで——日付は，注釈付きならタグを打った日時，注釈なしなら指すコミットの日時．1列目は名前．2列目が tag なら注釈付き，commit なら注釈なし）
 
@@ -44,7 +44,7 @@ allowed-tools: Bash(git log *) Bash(gh repo view *) Bash(gh release view *)
 
 ## About 欄の現状
 
-!`gh repo view --json description,homepageUrl,repositoryTopics 2>/dev/null | grep '' || echo "（取得不可——origin なしか gh が使えない）"`
+!`gh api --paginate 'repos/{owner}/{repo}' --jq '{description,homepage,topics}' 2>/dev/null | grep '"description"' || echo "（取得不可——origin なしか gh が使えない）"`
 
 ## 直近のリリースノート（様式の手本）
 
@@ -72,17 +72,17 @@ allowed-tools: Bash(git log *) Bash(gh repo view *) Bash(gh release view *)
    - **リリースノート**（タイトル＋本文）．
    - **About 欄**（説明・website・topics）：現状を下の「文面の基準」の定めと突き合わせ，差分があれば新しい全文を提案する——リポジトリに一つの設定なので，対象単位の数によらず高々一度扱う．
    - **リモートリポジトリ**：origin が無ければ，その作成（名前・About 欄・公開範囲）と origin 設定を提案に含める——承認前に作らない．
-   - **閉じる issue**：push で閉じる issue を，承認の前に示す．push するコミットの本文を `git log --format=%B origin/<ブランチ>..HEAD` で取る（`origin/<ブランチ>` が無ければ全履歴）．その中から，閉じる語（close・closes・closed・fix・fixes・fixed・resolve・resolves・resolved．大文字と小文字を区別しない）に空白かコロン（またはその両方）を挟んで続く番号を拾う——`#N` と，origin のリポジトリを指す `<owner>/<repo>#N` の形である．拾った番号ごとに `gh issue view <N> --json state,url` を取り，url が `/issues/` を含み state が OPEN のものだけを，push で閉じる issue として列挙する．それ以外——PR の番号（状態によらず），閉じ済みの issue，引けない番号——は，どれに当たるかを添えて分けて書く．上の「デフォルトブランチ」が取れないとき，origin が無ければ，閉じる issue は無いと書く．origin があって gh が使えなければ，push 先がデフォルトブランチかも issue の状態も確かめられないので，拾った番号を確かめていないものとして挙げ，手順6g の確かめとノートの `#N` には含めない．拾ったものが無ければ，その旨を書く．
+   - **閉じる issue**：push で閉じる issue を，承認の前に示す．push するコミットの本文を `git log --format=%B origin/<ブランチ>..HEAD` で取る（`origin/<ブランチ>` が無ければ全履歴）．その中から，閉じる語（close・closes・closed・fix・fixes・fixed・resolve・resolves・resolved．大文字と小文字を区別しない）に空白かコロン（またはその両方）を挟んで続く番号を拾う——`#N` と，origin のリポジトリを指す `<owner>/<repo>#N` の形である．拾った番号ごとに `gh api 'repos/{owner}/{repo}/issues/<N>' --jq '{state,html_url}'` を取り，html_url が `/issues/` を含み state が open のものだけを，push で閉じる issue として列挙する．それ以外——PR の番号（状態によらず），閉じ済みの issue，引けない番号——は，どれに当たるかを添えて分けて書く．上の「デフォルトブランチ」が取れないとき，origin が無ければ，閉じる issue は無いと書く．origin があって gh が使えなければ，push 先がデフォルトブランチかも issue の状態も確かめられないので，拾った番号を確かめていないものとして挙げ，手順6g の確かめとノートの `#N` には含めない．拾ったものが無ければ，その旨を書く．
    - **対象外の単位**：マルチパッケージでは，対象から外した単位（変更なし，または利用者に見える変更が無く見送り）も列挙し，見落としでないことを示す．
 5. **承認**：平文の提案へのチャットの返信で受ける——選択式ダイアログは提案の表示を妨げるため使わない（承認でなく選ぶだけの問いは選択式でよい）．承認まで書き込まない．承認が覆うのは見せた内容だけである——提案の後に内容を変えたら（但し書き1つでも）示して改めて問い，見せていない他所の変更を含めない．修正指示は反映して再提案，意図の割れる箇所は問う．
-6. **実行**：承認後，書き込みの直前に手順4で控えたコマンドを打ち直して控えと比べ，違えば実行せず再提案し，一致すれば下の a〜g を一気に行う．マルチパッケージでは対象単位ごとに a〜c を繰り返し，全単位分が済んでから d 以降へ進む．bump コミットを作らない単位では，a・b を飛ばす．
+6. **実行**：承認後，書き込みの直前に手順4で控えたコマンドを打ち直して控えと比べ，違えば実行せず再提案し，一致すれば下の a〜g を一気に行う．GitHub への操作は REST（`gh api`）で行う——`gh repo view` や `gh issue view` は GraphQL を使い，REST しか通さない環境では失敗する．マルチパッケージでは対象単位ごとに a〜c を繰り返し，全単位分が済んでから d 以降へ進む．bump コミットを作らない単位では，a・b を飛ばす．
    - **a**：編集対象を新バージョンに書き換え，`git grep` で旧バージョンの残存を確認する（単一パッケージなら全体，マルチパッケージなら，その単位のディレクトリと，単位の外にあるバージョンの実体に絞る——他単位は無関係な一致がありうる）．
    - **b**：a で書き換えたパスだけをステージし，承認した全文で bump コミットを作る．
    - **c**：承認した名前でタグを打つ——bump コミットを作った単位ではそのコミットに，作らない単位では手順4で控えた HEAD に．注釈を付けるなら，承認した全文を注釈にする．
    - **d**：origin へブランチと**今回打ったタグだけ**を push する（`git push origin <ブランチ>` に続けて `git push origin <タグ>…`）——`--tags` は今回のリリースと無関係な既存タグまで押し出す．origin が無ければ，承認済みの内容でリモートリポジトリを作成し origin に設定してから push する．
-   - **e**：About 欄に承認済みの差分があれば `gh repo edit --description "<説明>" --homepage "<URL>" --add-topic <topic>` で適用する（一度だけ．差分のある項目だけを渡し，除く topic は `--remove-topic` で渡す）．
-   - **f**：`gh` が使えれば（導入・認証済み）対象単位ごとに `gh release create <タグ> --title "<タグ> — <要点>" --notes "<本文>"` でノートを公開（非対話実行は notes 系フラグ必須）；使えなければタグ push で完了し理由を告げる．
-   - **g**：書いたものだけを取り直し，承認した全文との一致を確かめる——bump コミットは `git log -1 --format=%B <コミット>`，タグの注釈は `git tag -l --format='%(contents)' <タグ>`，ノートは `gh release view <タグ>`，About 欄は `gh repo view --json description,homepageUrl,repositoryTopics`．手順4で閉じる issue を列挙したなら，その issue ごとに `gh issue view <N> --json state` を取り，`CLOSED` を確かめる（OPEN なら一度取り直し，なお OPEN ならユーザーに告げる）．
+   - **e**：About 欄に承認済みの差分があれば，差分のある項目に限り，一度だけ適用する．説明と website は `gh api -X PATCH 'repos/{owner}/{repo}' -f description='<説明>' -f homepage='<URL>'` で，topics は `gh api -X PUT 'repos/{owner}/{repo}/topics' -f 'names[]=<topic>'` で渡す．この操作は topics を全て置き換えるので，残すものも `-f 'names[]=<topic>'` を重ねて指定する．
+   - **f**：`gh` が使えれば（導入・認証済み），対象単位ごとに，承認した本文をリポジトリの外に置くファイルに書き，`gh api 'repos/{owner}/{repo}/releases' -f tag_name='<タグ>' -f name='<タグ> — <要点>' -F 'body=@<ファイル>' --jq .html_url` でノートを公開する．使えなければ，タグの push で終えて理由を告げる．
+   - **g**：書いたものだけを取り直し，承認した全文との一致を確かめる——bump コミットは `git log -1 --format=%B <コミット>`，タグの注釈は `git tag -l --format='%(contents)' <タグ>`，ノートは `gh api 'repos/{owner}/{repo}/releases/tags/<タグ>' --jq '.name,.body'`，About 欄は `gh api 'repos/{owner}/{repo}' --jq '{description,homepage,topics}'`．手順4で閉じる issue を列挙したなら，その issue ごとに `gh api 'repos/{owner}/{repo}/issues/<N>' --jq .state` を取り，`closed` を確かめる（`open` なら一度取り直し，なお `open` ならユーザーに告げる）．
 
 ## 文面の基準
 
