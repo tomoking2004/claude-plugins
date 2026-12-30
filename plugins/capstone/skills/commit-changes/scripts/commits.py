@@ -140,10 +140,15 @@ def tidy(message: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", lines).strip("\n")
 
 
-def read_plan(folder: Path, repo: Repo) -> list[Commit]:
-    inside = repo.top.resolve() in folder.resolve().parents or folder.resolve() == repo.top.resolve()
-    if inside and not repo.holds("check-ignore", "-q", str(folder.resolve())):
+def require_outside(folder: Path, repo: Repo) -> None:
+    """案のフォルダが，git の見る所に無いことを確かめる（git が無視する所なら，中でもよい）．"""
+    top, place = repo.top.resolve(), folder.resolve()
+    if top in (place, *place.parents) and not repo.holds("check-ignore", "-q", str(place)):
         raise Stop(f"案のフォルダがリポジトリの中にある——外に置く：{folder}")
+
+
+def read_plan(folder: Path, repo: Repo) -> list[Commit]:
+    require_outside(folder, repo)
     parts: dict[int, dict[str, Path]] = {}
     for entry in folder.iterdir():
         if entry.name in CLUTTER:
@@ -203,6 +208,13 @@ def fingerprint(path: Path) -> bytes:
     return whole.digest()
 
 
+def contents(folder: Path) -> list[bytes]:
+    """案のフォルダの，全ファイルのパスと中身．"""
+    return [part for file in sorted(folder.rglob("*"))
+            if file.is_file() and file.name not in CLUTTER
+            for part in (file.relative_to(folder).as_posix().encode(), file.read_bytes())]
+
+
 def state(repo: Repo, folder: Path) -> str:
     """HEAD・作業ツリー（未追跡の中身を含む）・案の状態を，点でつないだ一語にする．"""
     head = repo.text("rev-parse", "--short=12", "HEAD") if has_head(repo) else "none"
@@ -212,10 +224,7 @@ def state(repo: Repo, folder: Path) -> str:
                     "diff", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color")]
     for name in repo.names("ls-files", "-o", "--exclude-standard", "-z"):
         tree += [name.encode("utf-8", "surrogateescape"), fingerprint(repo.top / name)]
-    plan = [part for file in sorted(folder.rglob("*"))
-            if file.is_file() and file.name not in CLUTTER
-            for part in (file.relative_to(folder).as_posix().encode(), file.read_bytes())]
-    return f"{head}.{digest(tree)}.{digest(plan)}"
+    return f"{head}.{digest(tree)}.{digest(contents(folder))}"
 
 
 def has_head(repo: Repo) -> bool:
@@ -400,6 +409,10 @@ def capped(lines: list[str], limit: int) -> list[str]:
     return lines if len(lines) <= limit else [*lines[:limit], f"…ほか {len(lines) - limit}"]
 
 
+def clipped(text: str, limit: int) -> str:
+    return text if len(text) <= limit else f"{text[:limit]}\n…ほか {len(text) - limit}字"
+
+
 def check(repo: Repo, folder: Path, diff: bool) -> None:
     commits = read_plan(folder, repo)
     terms, note = read_terms(repo)
@@ -486,9 +499,8 @@ def issue(top: Path, numbers: list[int]) -> None:
             continue
         got = json.loads(out)
         body = (got.get("body") or "（本文なし）").replace("\r\n", "\n")
-        cut = f"\n…ほか {len(body) - BODY_SHOWN}字" if len(body) > BODY_SHOWN else ""
         kind = "PR" if "pull_request" in got else "issue"
-        print(f"## #{number}（{kind}，{got['state']}）{got['title']}\n\n{body[:BODY_SHOWN]}{cut}\n")
+        print(f"## #{number}（{kind}，{got['state']}）{got['title']}\n\n{clipped(body, BODY_SHOWN)}\n")
     if failed:
         raise Stop("\n".join(failed))
 
