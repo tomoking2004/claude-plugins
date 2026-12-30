@@ -13,7 +13,7 @@ ops のスキルが共有する決まり——ログの刻印・プロセスの�
   | --- | --- | --- |
   | `start` | `kind=<server か resume> pid=<claude の PID>` | claude を起動した |
   | `stale` | `signs=<切断の印の数>` | claude が生きたまま繋がらないと見て，終わらせる（直後に `exit` の行が続く） |
-  | `exit` | `ops-exit=<N>` | claude が終了した |
+  | `exit` | `ops-exit=<N>` | claude が終了した（起動できなければ，`start` の行無しに書く） |
   | `restart` | `wait=<秒>s` | 待ってから起動し直す |
   | `stop` | `reason=<stopped か removed か dir-gone>` | 見張り役が止まった（順に，`stopped` が置かれた・`remote.env` が無くなった・作業ディレクトリが消えた） |
 

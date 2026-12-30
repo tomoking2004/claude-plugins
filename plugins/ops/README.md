@@ -8,6 +8,7 @@
 
 - **対応先**：Claude Code 専用．手元のマシンを扱うので，Claude には追加できないようにしてある．
 - **依存先**：heal
+- **併せて要るもの**：/ops:run-remote には，Claude Code 2.1.238 以上と，macOS・Linux では tmux 3.0 以上が要る．
 
 ## 使い方
 
