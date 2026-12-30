@@ -32,7 +32,7 @@ allowed-tools: Bash(gh api --paginate *)
 
 ## 開いている issue（変更が直すものを探す元．新しい順に200件まで）
 
-!`gh api --paginate 'repos/{owner}/{repo}/issues?state=open&per_page=100' --jq 'map(select(.pull_request | not)) | if length == 0 then "（この頁に issue なし）" else .[] | [.number, .title] | @tsv end' 2>/dev/null | head -200 | grep '' || echo "（取得不可——origin なしか gh が使えない）"`
+!`gh api --paginate 'repos/{owner}/{repo}/issues?state=open&per_page=100' --jq 'map(select(.pull_request | not)) | if length == 0 then "（この頁に issue なし）" else .[] | [.number, .title] | @tsv end' 2>/dev/null | head -200 | grep -E '^([0-9]|（)' || echo "（取得不可——origin なしか gh が使えない）"`
 
 ## 手順
 
