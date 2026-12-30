@@ -9,7 +9,7 @@
 - **対応先**：Claude Code 専用．手元のリポジトリを扱うので，Claude には追加できないようにしてある．
 - **依存先**：refine・heal
 - **併せて要るもの**：Python 3.9 以降．/capstone:commit-changes が，コミットの案を確かめ，そのとおりにコミットする同梱のスクリプトに使う．
-- **あれば使うもの**：GitHub CLI（`gh`）．/capstone:commit-changes が，変更が直す issue を探すのに使う．使えなければ，探さずにその旨を告げる．
+- **あれば使うもの**：GitHub CLI（`gh`）．/capstone:commit-changes が，変更が直す issue を探すのに使う．使えなければ，探さずにその旨を告げる．/capstone:release-version が，デフォルトブランチの確認・push で閉じる issue の確かめ・GitHub Release の公開・リポジトリの About 欄の設定に使う．使えなければ，この四つを行わず，タグの push で終えて理由を告げる．
 
 ## 使い方
 
@@ -17,7 +17,7 @@
 
 1. /capstone:refine-project で全体を仕上げる．範囲を媒体に分解し，refine の媒体スキル（媒体ごとの仕上げのスキル）へ委譲する．媒体が一つだけなら，その媒体スキルを直接使う．
 2. /capstone:commit-changes で変更を記録する．変更を意味の単位に分けてメッセージを提案し，承認を得てからコミットする（push はしない）．提案の後に作業ツリーが変わっていれば，コミットせずに提案し直す．マージ・cherry-pick・revert の途中では，それを終えるか取りやめるまで使えない．公にしない語（勤め先・取引先・人名等）を1行に1語で控えたファイルを置くと，その語がメッセージにも，コミットに入るファイルにも無いことを確かめる．画像や Office 文書などのバイナリは，名前だけを見る．置き場は `~/.claude/private-terms.txt`（どのリポジトリにも効く）と，リポジトリ最上位の `.claude/private-terms.txt`（そのリポジトリだけに効く．git に無視させる）で，両方に置けば合わせて使う．
-3. /capstone:release-version で公開する．新しいバージョンを定めてタグと GitHub Release の文面を提案し，承認を得てから push と公開まで行う．
+3. /capstone:release-version で公開する．新しいバージョンを定めてタグと GitHub Release の文面を提案し，承認を得てから push と公開まで行う．未コミットの変更があるとき，デフォルトブランチにいないとき，ブランチが origin より遅れているときは，提案の前に止まり，先に済ませることを告げる．
 
 ## 開発
 
