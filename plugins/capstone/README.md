@@ -9,6 +9,7 @@
 - **対応先**：Claude Code 専用．手元のリポジトリを扱うので，Claude には追加できないようにしてある．
 - **依存先**：refine・heal
 - **併せて要るもの**：Python 3.9 以降．/capstone:commit-changes が，コミットの案を確かめ，そのとおりにコミットする同梱のスクリプトに使う．
+- **あれば使うもの**：GitHub CLI（`gh`）．/capstone:commit-changes が，変更が直す issue を探すのに使う．使えなければ，探さずにその旨を告げる．
 
 ## 使い方
 
