@@ -7,6 +7,6 @@
   },
   "repository": "https://github.com/tomoking2004/claude-plugins",
   "license": "MIT",
-  "keywords": ["claude-code", "mod", "context", "handoff", "session"],
-  "types": "./types/index.d.ts"
+  "keywords": ["claude-code", "skills", "mod", "context", "handoff", "session"],
+  "dependencies": ["heal@tomoking2004"]
 }
