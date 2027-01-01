@@ -5,6 +5,7 @@
 // そのときの記録が渡る．会話の途中で書いた項は，書いた会話がすでに持っているので渡し直さない．
 // 渡すのは，どの仕事にも効く項（general.md）の全文と，主題ごとのファイルの題と字数と，
 // 書き込みの決まりの要約．決まりの全文は LEDGER.md が持ち，要約はそれと食い違わせない．
+// 上限を超えたら，LEDGER.md の「上限」の順で，題・general.md の全文・ファイルの名前を省く．
 // `.ledger/` が無ければ何も足さない．在処を探すか記録を読む途中で，エンジンに断られて調べられないパスがあれば，
 // 無いとは見なさず，調べられなかったことを渡す．書き込みは，承認を経てスキルがする．
 
@@ -21,11 +22,17 @@ const LIMIT = 4000
 /** どの仕事にも効く項のファイル．全文を渡し，一覧の先頭に置く． */
 const GENERAL = 'general.md'
 
-/** 記録のファイル一つ．`name` は `.ledger/` からの相対パスで，`/` で区切る． */
-type Doc = { name: string; text: string }
+/** 記録のファイル一つ．`name` は `.ledger/` からの相対パスで，`/` で区切る．`chars` は字数，`titles` は項の題． */
+type Doc = { name: string; text: string; chars: number; titles: readonly string[] }
 
-/** 渡す細かさ：general.md の全文を含めるか，題までか，ファイルの名前と字数だけか． */
-type Depth = 'whole' | 'titles' | 'sizes'
+/** どの仕事にも効く項のファイルか（`local/` のものも）． */
+const isGeneral = (doc: Doc): boolean => doc.name === GENERAL || doc.name === `${LOCAL}/${GENERAL}`
+
+/**
+ * 渡す分の削り方．`whole` は general.md を全文で載せるか（偽なら一覧に並べる），`bare` は一覧で題を省くファイル，
+ * `shown` は一覧に載せるファイルの数で，残りは数だけを書く．
+ */
+type Cut = { whole: boolean; bare: ReadonlySet<Doc>; shown: number }
 
 /** 書き込みの決まりの要約．LEDGER.md の「受け持つもの」「置き分け」「項の書式」「書く条件」「案の示し方」「承認」と食い違わせない． */
 const note = (guide: string): string =>
@@ -43,23 +50,35 @@ const note = (guide: string): string =>
     '- 個人の事情は追跡される側へ書かず，このプロジェクトの後の仕事を縛るときだけ local/ へ書く．事情から決まった決定は，事情にも理由にも触れない文面で追跡される側へ書く．ユーザーが私用と言った事柄は，決定でも local/ へ書く．パスワード・鍵・トークンの値は，どこにも書かず，在処だけを書く．',
   ].join('\n')
 
-/**
- * 上限を超えて，general.md の全文を渡せないときに添える文．`depth` は落とした先の細かさ，
- * `total` は general.md を全文で載せたときの渡す分の全体の量で，超えたのが一つのファイルでなく全体だと告げる．
- * `generals` は在る general.md の名前（`local/` のものも）で，題に落としたそれを，どの仕事の前にも開かせる．
- */
-const overNotice = (depth: Exclude<Depth, 'whole'>, total: number, generals: readonly string[]): string => {
-  const named = generals.join('・')
-  const whole = generals.length === 0 ? '' : `${named} を全文で載せると`
-  const titled = `${generals.length === 0 ? '' : `${named} も`}題だけを渡す`
-  const open = generals.length === 0 ? '' : `どの仕事の前にも ${named} を開く．`
+/** 上限を文に書く形． */
+const LIMIT_TEXT = `渡す量の上限（${LIMIT.toLocaleString('en-US')}字）`
 
-  return (
-    `会話の始まりに渡す分は，${whole}全体で ${total.toLocaleString('en-US')}字になり，` +
-    `渡す量の上限（${LIMIT.toLocaleString('en-US')}字）を超えるので，` +
-    `${depth === 'titles' ? titled : 'ファイルの名前と字数だけを渡す'}．` +
-    `${open}/ledger:tidy-ledger での整理を，ユーザーに一度だけ勧める．`
-  )
+/** 題を省いた主題のファイルの開き方を告げる文． */
+const OPEN_BY_NAME = '題を省いて件数だけを書いた主題のファイルは，名前から見当をつけて，要る仕事の前に開く．'
+
+/** general.md を全文で載せたまま，主題の題を省いた文に添える文．どの記録にも名前から辿り着けるので，整理は勧めない． */
+const TRIM_NOTICE = `${LIMIT_TEXT}に収めるため，題の一覧が長いファイルから題を省いた．${OPEN_BY_NAME}`
+
+/**
+ * 主題の題を全部省いても上限を超えるときに添える文．`total` はそのときの渡す分の全体の量で，
+ * 超えたのが一つのファイルでなく全体だと告げる．在る general.md（`local/` のものも）は全文を渡せないので，
+ * どの仕事の前にも開かせる．general.md が無ければ general.md に，題を持つ主題のファイルが無ければ主題の題に，触れない．
+ */
+const overNotice = (cut: Cut, total: number, docs: readonly Doc[]): string => {
+  const generals = docs.filter(isGeneral).map(doc => doc.name).join('・')
+  const topics = docs.filter(doc => !isGeneral(doc) && doc.titles.length > 0)
+
+  return [
+    '会話の始まりに渡す分は，',
+    generals === '' ? '' : `${generals} を全文で載せると，`,
+    topics.length > 0 ? '主題のファイルの題を全部省いても，' : '',
+    `全体で ${total.toLocaleString('en-US')}字になり，${LIMIT_TEXT}を超える．`,
+    generals === ''
+      ? 'そこで，載せきれないファイルは数だけを書く．'
+      : `そこで，${generals} の全文は渡さない．どの仕事の前にも ${generals} を開く．`,
+    topics.some(doc => cut.bare.has(doc)) ? OPEN_BY_NAME : '',
+    '/ledger:tidy-ledger での整理を，ユーザーに一度だけ勧める．',
+  ].join('')
 }
 
 /** 字数．サロゲートペアを1字に数える． */
@@ -139,6 +158,17 @@ const ifMissing =
 const kindOf = async ($: EngineInterface, path: string, one: FsEntry): Promise<FsEntry['kind'] | undefined> =>
   one.isLink ? (await $.fs.stat(path).catch(ifMissing(path, undefined)))?.kind : one.kind
 
+/** 記録のファイル一つを作る．題は `## ` で始まる行． */
+const record = (name: string, text: string): Doc => ({
+  name,
+  text,
+  chars: size(text),
+  titles: text
+    .split(/\r?\n/)
+    .filter(line => line.startsWith('## '))
+    .map(line => line.slice(3).trim()),
+})
+
 /**
  * `.ledger/`（`sub` を渡せばその下の区画）の記録を読む．記録はその階の `.md` だけから成り，
  * general.md を先に，主題のファイルを名前の順に並べる．下のフォルダと空のファイルは除く．
@@ -161,43 +191,32 @@ const gather = async ($: EngineInterface, at: string, sep: string, sub?: string)
       const path = join(dir, name, sep)
       const text = await $.fs.read(path).catch(ifMissing(path, undefined))
 
-      return text === undefined ? undefined : { name: `${prefix}${name}`, text: String(text) }
+      return text === undefined ? undefined : record(`${prefix}${name}`, String(text))
     }),
   )
 
   return docs.filter((doc): doc is Doc => doc !== undefined && doc.text.trim() !== '')
 }
 
-/** 項の題．`## ` で始まる行． */
-const titles = (text: string): string[] =>
-  text
-    .split(/\r?\n/)
-    .filter(line => line.startsWith('## '))
-    .map(line => line.slice(3).trim())
+/** 題の一覧． */
+const listing = (doc: Doc): string => doc.titles.join('／')
 
-/** どの仕事にも効く項のファイルか（`local/` のものも）． */
-const isGeneral = (doc: Doc): boolean => doc.name === GENERAL || doc.name === `${LOCAL}/${GENERAL}`
+/** ファイル一つを一覧の一行にする．`bare` なら題を省いて件数を書く．題の無いファイルは，名前と字数だけにする． */
+const entry = (doc: Doc, bare: boolean): string => {
+  if (doc.titles.length === 0) return `- ${doc.name}（${doc.chars}字）`
+  if (bare) return `- ${doc.name}（${doc.chars}字・${doc.titles.length}件）`
 
-/** ファイル一つを一覧の一行にする．題の無いファイルは，名前と字数だけにする． */
-const entry = (doc: Doc, depth: Depth): string => {
-  const head = `- ${doc.name}（${size(doc.text)}字）`
-  const found = titles(doc.text)
-  if (depth === 'sizes' || found.length === 0) return head
-
-  return `${head}：${found.join('／')}`
+  return `- ${doc.name}（${doc.chars}字）：${listing(doc)}`
 }
 
-/**
- * 区画一つ分の段落．general.md を全文で載せるかは `depth` による．
- * 一覧に載せるのは先頭の `shown` ファイルまでで，残りは数だけを書く．
- */
-const section = (docs: readonly Doc[], depth: Depth, shown: number): string[] => {
-  const general = depth === 'whole' ? docs.find(isGeneral) : undefined
+/** 区画一つ分の段落．`shown` は，`cut.shown` のうちこの区画の分． */
+const section = (docs: readonly Doc[], cut: Cut, shown: number): string[] => {
+  const general = cut.whole ? docs.find(isGeneral) : undefined
   const rest = docs.filter(doc => doc !== general)
-  const lines = rest.slice(0, shown).map(doc => entry(doc, depth))
+  const lines = rest.slice(0, shown).map(doc => entry(doc, cut.bare.has(doc)))
   const hidden = rest.length - lines.length
-  const list = hidden > 0 ? [...lines, `- ほか${hidden}ファイル`] : lines
-  const heading = depth === 'sizes' ? 'ファイルの一覧' : '題の一覧'
+  const list = hidden > 0 ? [...lines, `- ほか${hidden}ファイル（名前は，フォルダを一覧して確かめる）`] : lines
+  const heading = rest.some(doc => doc.titles.length > 0 && !cut.bare.has(doc)) ? '題の一覧' : 'ファイルの一覧'
 
   return [
     ...(general === undefined ? [] : [`どの仕事にも効く項（${general.name}）：\n${general.text.trim()}`]),
@@ -206,50 +225,55 @@ const section = (docs: readonly Doc[], depth: Depth, shown: number): string[] =>
 }
 
 /**
- * 渡す文．`own` は `local/` の記録で，一覧には合わせて `shown` ファイルまでを載せる．
- * `notice` は上限を超えたことを告げる文で，在処を告げる一文の次に置く．
+ * 渡す文．`own` は `local/` の記録で，一覧には合わせて `cut.shown` ファイルまでを載せる．
+ * `notice` は上限に収めるために省いたことを告げる文で，在処を告げる一文の次に置く．
  */
 const compose = (
   at: string,
   guide: string,
   main: readonly Doc[],
   own: readonly Doc[],
-  depth: Depth,
-  shown: number,
+  cut: Cut,
   notice: string | undefined,
 ): string => {
-  const ownPart = section(own, depth, Math.max(0, shown - main.length))
+  const ownPart = section(own, cut, Math.max(0, cut.shown - main.length))
 
   return [
     `このプロジェクトで承認された決定と事実の記録が ${at} にある．以下は会話の始まりに渡す分で，ほかの項は要るときに開く．`,
     ...(notice === undefined ? [] : [notice]),
-    ...section(main, depth, shown),
+    ...section(main, cut, cut.shown),
     ...(ownPart.length === 0 ? [] : [`私用の記録（${LOCAL}/．git で追跡しない）：`, ...ownPart]),
     note(guide),
   ].join('\n\n')
 }
 
-/** 上限に収まる最も細かい文を返す．名前と字数だけでも超えるなら，一覧を後ろから省く． */
+/**
+ * LEDGER.md の「上限」の順に省いていき，最初に上限へ収まった文を返す．題は，一覧が長い主題のファイルから順に，
+ * 1ファイル分ずつ省く．主題の題を全部省いても超えるときに初めて general.md を題へ落とし，空いた分に
+ * 主題の題を戻す．それでも超えるなら，全ファイルの題を省き，一覧を後ろから省く．
+ * 一覧を空にしても超えるなら，その文を返す．
+ */
 const fit = (at: string, guide: string, main: readonly Doc[], own: readonly Doc[]): string => {
-  const all = main.length + own.length
-  const full = compose(at, guide, main, own, 'whole', all, undefined)
-  const total = size(full)
-  if (total <= LIMIT) return full
+  const docs = [...main, ...own]
+  const shown = docs.length
+  const longest = docs
+    .filter(doc => !isGeneral(doc) && doc.titles.length > 0)
+    .sort((a, b) => size(listing(b)) - size(listing(a)))
+  const bares = Array.from({ length: longest.length + 1 }, (_, count) => new Set(longest.slice(0, count)))
 
-  const generals = [...main, ...own].filter(isGeneral).map(doc => doc.name)
-  const tries = [
-    (): string => compose(at, guide, main, own, 'titles', all, overNotice('titles', total, generals)),
-    ...Array.from(
-      { length: all + 1 },
-      (_, omitted) => (): string =>
-        compose(at, guide, main, own, 'sizes', all - omitted, overNotice('sizes', total, generals)),
-    ),
-  ]
+  let text = ''
+  for (const bare of bares) {
+    text = compose(at, guide, main, own, { whole: true, bare, shown }, bare.size === 0 ? undefined : TRIM_NOTICE)
+    if (size(text) <= LIMIT) return text
+  }
 
-  let text = full
-  for (const attempt of tries) {
-    text = attempt()
-    if (size(text) <= LIMIT) break
+  const total = size(text)
+  const titled = docs.some(isGeneral) ? bares.map((bare): Cut => ({ whole: false, bare, shown })) : []
+  const untitled = new Set(docs)
+  const named = Array.from({ length: shown + 1 }, (_, hidden): Cut => ({ whole: false, bare: untitled, shown: shown - hidden }))
+  for (const cut of [...titled, ...named]) {
+    text = compose(at, guide, main, own, cut, overNotice(cut, total, docs))
+    if (size(text) <= LIMIT) return text
   }
 
   return text

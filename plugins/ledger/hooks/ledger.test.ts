@@ -277,14 +277,72 @@ test('題の無いファイルは，名前と字数だけを並べる', async ($
   expect(text).not.toContain('まだ題の無いメモ')
 })
 
-test('全体が上限を超えるなら，general.md も題だけにして全体の字数を告げ，開かせ，整理を勧め，上限を守る', async ($, on) => {
-  // general.md 単体は上限に収まり，決まりの要約と合わせると超える大きさにする．
-  const many = Array.from({ length: 40 }, (_, i) => `## 項${i}\n\n${'長い文面．'.repeat(9)}\n\n出所：ユーザーの発言（YYYY-MM-DD）\n`).join('\n')
-  const own = '## 私用の項\n\n私用の文面．\n\n出所：ユーザーの発言（YYYY-MM-DD）\n'
+/** 題が `count` 件ある記録．題は `word` を繰り返した長さで，文面は短い． */
+const topic = (word: string, count: number): string =>
+  Array.from({ length: count }, (_, i) => `## ${word.repeat(10)}${i}\n\n${word}の文面．\n`).join('\n')
+
+test('題の一覧で上限を超えるなら，最も長いファイルの題だけを省き，general.md の全文とほかの題を残し，整理は勧めない', async ($, on) => {
+  const long = topic('長い題', 80)
   world(
     on,
     '/work/app',
-    { '/work/app/.ledger/general.md': many, '/work/app/.ledger/api.md': API, '/work/app/.ledger/local/general.md': own },
+    {
+      '/work/app/.ledger/general.md': GENERAL,
+      '/work/app/.ledger/api.md': API,
+      '/work/app/.ledger/zeta.md': topic('短い題', 5),
+      '/work/app/.ledger/local/general.md': '## 私用の項\n\n私用の文面．\n',
+      '/work/app/.ledger/local/draft.md': long,
+    },
+    ['/work/app/.git'],
+  )
+
+  const text = (await brief($)) ?? ''
+  expect(size(text)).toBeLessThanOrEqual(LIMIT)
+  expect(text).toContain('API の応答は日本語で返す．')
+  expect(text).toContain('私用の文面．')
+  expect(text).toMatch(new RegExp(`^- local/draft\\.md（${size(long)}字・80件）$`, 'm'))
+  expect(text).not.toContain('長い題')
+  expect(text).toContain(`- api.md（${size(API)}字）：呼び出しの上限`)
+  expect(text).toContain('：短い題')
+  expect(text).toContain('上限（4,000字）に収めるため')
+  expect(text).toContain('名前から見当をつけて')
+  expect(text).not.toContain('/ledger:tidy-ledger')
+})
+
+test('一つ省いても超えるなら，次に長いファイルの題も省く', async ($, on) => {
+  world(
+    on,
+    '/work/app',
+    {
+      '/work/app/.ledger/general.md': GENERAL,
+      '/work/app/.ledger/a.md': topic('次に長い題', 50),
+      '/work/app/.ledger/b.md': topic('最も長い題', 60),
+      '/work/app/.ledger/c.md': topic('短い題', 3),
+    },
+    ['/work/app/.git'],
+  )
+
+  const text = (await brief($)) ?? ''
+  expect(size(text)).toBeLessThanOrEqual(LIMIT)
+  expect(text).toContain('API の応答は日本語で返す．')
+  expect(text).toMatch(/^- a\.md（\d+字・50件）$/m)
+  expect(text).toMatch(/^- b\.md（\d+字・60件）$/m)
+  expect(text).toContain('：短い題')
+  expect(text).not.toContain('/ledger:tidy-ledger')
+})
+
+test('主題の題を全部省いても超えるなら，general.md を題だけにして全体の字数を告げ，開かせ，整理を勧め，空いた分に主題の題を戻す', async ($, on) => {
+  // general.md 単体は上限に収まり，決まりの要約と合わせると超える大きさにする．
+  const many = Array.from({ length: 40 }, (_, i) => `## 項${i}\n\n${'長い文面．'.repeat(9)}\n\n出所：ユーザーの発言（YYYY-MM-DD）\n`).join('\n')
+  world(
+    on,
+    '/work/app',
+    {
+      '/work/app/.ledger/general.md': many,
+      '/work/app/.ledger/api.md': API,
+      '/work/app/.ledger/long.md': topic('長い題', 80),
+      '/work/app/.ledger/local/general.md': '## 私用の項\n\n私用の文面．\n',
+    },
     ['/work/app/.git'],
   )
 
@@ -296,20 +354,74 @@ test('全体が上限を超えるなら，general.md も題だけにして全体
   expect(text).not.toContain('私用の文面')
   expect(text).toContain('- general.md（')
   expect(text).toContain('：項0／項1')
-  expect(text).toContain('general.md・local/general.md も題だけを渡す')
+  expect(text).toContain(`- api.md（${size(API)}字）：呼び出しの上限`)
+  expect(text).toMatch(/^- long\.md（\d+字・80件）$/m)
+  expect(text).toContain('general.md・local/general.md の全文は渡さない')
+  expect(text).toContain('名前から見当をつけて')
   expect(text).toContain('どの仕事の前にも general.md・local/general.md を開く')
   expect(text).toContain('上限（4,000字）')
   const total = Number(/全体で ([\d,]+)字になり/.exec(text)?.[1]?.replaceAll(',', ''))
   expect(total).toBeGreaterThan(LIMIT)
-  expect(total).toBeGreaterThan(size(many) + size(API))
+  expect(total).toBeGreaterThan(size(many))
 })
 
-test('ファイルが多すぎて題でも超えるなら，名前と字数に落とし，それでも超える分は数だけを書き，無い general.md には触れない', async ($, on) => {
+test('general.md の題も載せきれないなら，全ファイルを名前・字数・件数だけにし，general.md を開かせ，整理を勧める', async ($, on) => {
+  world(
+    on,
+    '/work/app',
+    { '/work/app/.ledger/general.md': topic('長い題', 80), '/work/app/.ledger/api.md': API },
+    ['/work/app/.git'],
+  )
+
+  const text = (await brief($)) ?? ''
+  expect(size(text)).toBeLessThanOrEqual(LIMIT)
+  expect(text).not.toContain('長い題')
+  expect(text).toMatch(/^- general\.md（\d+字・80件）$/m)
+  expect(text).toMatch(/^- api\.md（\d+字・1件）$/m)
+  expect(text).toContain('general.md の全文は渡さない')
+  expect(text).toContain('どの仕事の前にも general.md を開く')
+  expect(text).toContain('名前から見当をつけて')
+  expect(text).toContain('/ledger:tidy-ledger')
+})
+
+test('local/general.md だけが在って収まらず，主題の題が全て戻るなら，題を省いたファイルの開き方は告げない', async ($, on) => {
+  const many = Array.from({ length: 40 }, (_, i) => `## 項${i}\n\n${'長い文面．'.repeat(12)}\n`).join('\n')
+  world(on, '/work/app', { '/work/app/.ledger/api.md': API, '/work/app/.ledger/local/general.md': many }, ['/work/app/.git'])
+
+  const text = (await brief($)) ?? ''
+  expect(size(text)).toBeLessThanOrEqual(LIMIT)
+  expect(text).toContain('そこで，local/general.md の全文は渡さない．どの仕事の前にも local/general.md を開く．')
+  expect(text).toContain(`- api.md（${size(API)}字）：呼び出しの上限`)
+  expect(text).not.toContain('長い文面')
+  expect(text).not.toContain('名前から見当をつけて')
+})
+
+test('主題が無く，題の無い general.md だけで超えるなら，名前と字数だけを渡し，無い主題と題には触れない', async ($, on) => {
+  const plainText = '題の無い文面．'.repeat(500)
+  world(on, '/work/app', { '/work/app/.ledger/general.md': plainText }, ['/work/app/.git'])
+
+  const text = (await brief($)) ?? ''
+  expect(size(text)).toBeLessThanOrEqual(LIMIT)
+  expect(text).toMatch(new RegExp(`^- general\\.md（${size(plainText)}字）$`, 'm'))
+  expect(text).toContain('general.md の全文は渡さない')
+  expect(text).not.toContain('主題のファイル')
+  expect(text).not.toContain('題だけ')
+})
+
+test('general.md が無ければ，題を全部省いて収まるかぎり，整理を勧めない', async ($, on) => {
+  world(on, '/work/app', { '/work/app/.ledger/a.md': topic('長い題', 80), '/work/app/.ledger/b.md': topic('長い題', 80) }, ['/work/app/.git'])
+
+  const text = (await brief($)) ?? ''
+  expect(size(text)).toBeLessThanOrEqual(LIMIT)
+  expect(text).toMatch(/^- a\.md（\d+字・80件）$/m)
+  expect(text).toMatch(/^- b\.md（\d+字・80件）$/m)
+  expect(text).toContain('ファイルの一覧（')
+  expect(text).not.toContain('/ledger:tidy-ledger')
+})
+
+test('ファイルが多すぎて題を全部省いても超えるなら，載せきれない分は数だけを書いて整理を勧め，無い general.md には触れない', async ($, on) => {
   const files = Object.fromEntries(
-    Array.from({ length: 300 }, (_, i) => [
-      `/work/app/.ledger/topic-${String(i).padStart(3, '0')}.md`,
-      `## ${'長い題'.repeat(10)}${i}\n\n文面．\n`,
-    ]),
+    Array.from({ length: 300 }, (_, i) => [`/work/app/.ledger/topic-${String(i).padStart(3, '0')}.md`, topic('長い題', 1)]),
   )
   world(on, '/work/app', files, ['/work/app/.git'])
 
@@ -317,13 +429,27 @@ test('ファイルが多すぎて題でも超えるなら，名前と字数に�
   expect(size(text)).toBeLessThanOrEqual(LIMIT)
   expect(text).not.toContain('長い題')
   expect(text).toContain('- topic-000.md（')
-  expect(text).toMatch(/- ほか\d+ファイル/)
+  expect(text).toMatch(/^- ほか\d+ファイル（名前は，フォルダを一覧して確かめる）$/m)
   expect(text).toContain('/ledger:tidy-ledger')
-  expect(text).toContain('ファイルの名前と字数だけを渡す')
+  expect(text).toContain('載せきれないファイルは数だけを書く')
   expect(text).toContain('ファイルの一覧（')
-  expect(text).not.toContain('題だけを渡す')
-  expect(text).not.toContain('題の一覧')
+  expect(text).not.toContain('全文は渡さない')
+  expect(text).not.toContain('題の一覧（')
   expect(text).not.toContain('全文で載せると')
   expect(text).not.toContain('どの仕事の前にも')
   expect(text).toMatch(/全体で [\d,]+字になり/)
+})
+
+test('載せきれない分が local/ に及ぶなら，local/ の一覧の終わりに数を書く', async ($, on) => {
+  const files = Object.fromEntries(
+    Array.from({ length: 300 }, (_, i) => [`/work/app/.ledger/local/topic-${String(i).padStart(3, '0')}.md`, topic('長い題', 1)]),
+  )
+  world(on, '/work/app', { '/work/app/.ledger/api.md': API, ...files }, ['/work/app/.git'])
+
+  const text = (await brief($)) ?? ''
+  const listed = text.match(/^- local\/topic-\d+\.md（/gm)?.length ?? 0
+  expect(size(text)).toBeLessThanOrEqual(LIMIT)
+  expect(text).toMatch(/^- api\.md（\d+字・1件）$/m)
+  expect(listed).toBeGreaterThan(0)
+  expect(text).toMatch(new RegExp(`^- local/topic-.*\\n- ほか${300 - listed}ファイル（`, 'm'))
 })
