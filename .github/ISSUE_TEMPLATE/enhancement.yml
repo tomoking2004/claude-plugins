@@ -1,0 +1,23 @@
+name: 機能の要望
+description: 欠けている機能か，変えてほしい振る舞いがある．
+title: "<プラグイン名>："
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        題は「<プラグイン名>：<何を望むか>」の形の一文にする．複数のプラグインにまたがるものと，リポジトリ全体のものは，プラグイン名に代えて `claude-plugins` と書く．
+
+        issue は公開される．秘密（トークン・鍵・パスワード）は書かない．メールアドレス・人や組織の名前・手元のパスは，架空のものへ置き換える．
+  - type: textarea
+    attributes:
+      label: 困っていること
+      description: いまできないことか，手間のかかること．
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: 欲しいもの
+      description: 足してほしい機能か，変えてほしい振る舞い．
+    validations:
+      required: true

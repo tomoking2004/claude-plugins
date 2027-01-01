@@ -1,0 +1,38 @@
+name: 不具合の報告
+description: 期待と違う出力か振る舞いがあった．
+title: "<プラグイン名>："
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        題は「<プラグイン名>：<何がどう起きるか>」の形の一文にする．複数のプラグインにまたがるものと，リポジトリ全体のものは，プラグイン名に代えて `claude-plugins` と書く．
+
+        issue は公開される．秘密（トークン・鍵・パスワード）は書かない．メールアドレス・人や組織の名前・手元のパスは，架空のものへ置き換える．
+  - type: textarea
+    attributes:
+      label: 環境
+      description: プラグインの名前と版，製品（Claude Code か Claude のアプリ）とその版，関わるスキル，モデル，OS．分からない項は「不明」と書く．
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: 再現の手順
+      description: 順に並べた操作と入力，要るファイルや設定．再現を確かめていなければ，そう書く．
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: 起きたこと
+      description: 実際の出力か振る舞い．出力は要約せず，そのまま貼る．
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: 期待したこと
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: 診断
+      description: 原因の見立てと，関わるコードやスキルの定義の在処．直しの案があれば添える．確かめていないことは，そう書く．
