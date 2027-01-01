@@ -1,6 +1,7 @@
 """コミットの案を確かめ，承認された案のとおりにコミットする．
 
-  issue   issue の状態・題・本文を出す
+  issue   番号を渡せば，その issue の状態・題・本文を出す．渡さなければ，開いている issue の
+          番号と題を出す．見る先は，origin の push の先のリポジトリである
   check   案の全コミットを仮の置き場で組み立て，数えられる項を測り，控えを出す
           （リポジトリには何も書かない）
   commit  控えが今の状態と一致するときだけ，案のとおりにコミットする（push しない）
@@ -29,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 # release-version の release.py も，このファイルの部品を使う．
@@ -36,8 +38,15 @@ from pathlib import Path
 SUBJECT_AIM, LINE_LIMIT = 50, 72
 SHOWN = 20  # 一つのコミットに出す，私的な語の当たりの数
 BODY_SHOWN = 8000  # issue の本文に出す字数
+ISSUES_SHOWN, ISSUES_READ = 200, 1000  # 一覧に出す issue の数と，そのために読む件数（PR を含む）
+PER_PAGE = 100  # GitHub が1回に返す件数の上限
 DIFF_SHOWN = 2000  # --diff で一つのコミットに出す行数
 
+API = "repos/{owner}/{repo}"  # gh コマンドが解く．解く先は，gh() が origin のリポジトリにする
+ORIGIN = re.compile(  # origin の URL（https://host/owner/repo.git，git@host:owner/repo 等）
+    r"(?:(?P<scheme>[a-z+]+)://(?:[^/@]*@)?(?P<host>(?!-)[^/:@]+)(?::\d+)?/"
+    r"|(?:[^/:@]*@)?(?P<alias>(?!-)[^/:@]{2,}):)/?(?P<repo>[^/:]+/[^/]+?)(?:\.git)?/?")
+SSH_HOSTS = {"ssh.github.com": "github.com"}  # SSH だけが使うホスト名 -> gh に渡すホスト名
 TRAILER = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*: \S")  # 最後の段落だけで見る
 SIGNATURE = re.compile(  # どの段落でも見る
     r"[A-Za-z-]+-by: |Claude-Session: |.*Generated with \[Claude Code\]", re.I)
@@ -491,18 +500,120 @@ def record(repo: Repo, folder: Path, expected: str) -> None:
         "-c", "core.quotepath=false", "status", "--short")).rstrip() or "（なし）"))
 
 
-def issue(top: Path, numbers: list[int]) -> None:
+def has_origin(repo: Repo) -> bool:
+    return "origin" in repo.text("remote").split()
+
+
+@lru_cache(maxsize=None)
+def origin_repo(repo: Repo) -> tuple[str, str] | None:
+    """origin の push の先の (ホスト, owner/repo)．origin が無いか，URL からその二つを読めなければ None．
+
+    ホストは，gh がリモートの URL から読むのと同じに読む．SSH の URL のホストは，ssh の設定が付けた
+    別名でありうるので，ssh に解かせる——解けなければ，書かれたままを使う．
+    """
+    url = repo.text("remote", "get-url", "--push", "origin") if has_origin(repo) else ""
+    found = ORIGIN.fullmatch(url)
+    if not found:
+        return None
+    host = found["host"] or found["alias"]
+    if found["alias"] or found["scheme"].endswith("ssh"):
+        try:
+            told = run(["ssh", "-G", host], repo.top).stdout.decode("utf-8", "replace")
+        except (Stop, OSError):  # git は，PATH に無い ssh でも push できる（core.sshCommand 等）
+            told = ""
+        host = (re.findall(r"^hostname (\S+)", told, re.M) or [host])[-1]
+        host = SSH_HOSTS.get(host.lower(), host)
+    return host.lower().removeprefix("www."), found["repo"]
+
+
+@lru_cache(maxsize=None)
+def trusted(host: str) -> bool:
+    """host が，gh の知る GitHub のホストか——github.com か，GH_HOST の名指すホストか，gh が
+    ログインしているホストである．
+
+    知らないホストへ gh api を向けると，環境変数のトークン（GH_ENTERPRISE_TOKEN）がそこへ送られる．
+    ログインは，そのトークンを外した gh auth token の成否で見て，トークンは読まない．
+    """
+    if host in ("github.com", os.environ.get("GH_HOST", "").lower()):
+        return True
+    stored = {**os.environ, "GH_ENTERPRISE_TOKEN": "", "GITHUB_ENTERPRISE_TOKEN": ""}
+    return subprocess.run(["gh", "auth", "token", "--hostname", host], env=stored,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode == 0
+
+
+def gh(repo: Repo, path: str, method: str = "GET", body: dict | None = None) -> dict | list:
+    """GitHub の REST API を呼ぶ．GraphQL を使う gh の副コマンドは，塞ぐ環境があるので使わない．
+
+    ホストと，パスの {owner}/{repo} は，origin の push の先にする——gh に任せると，upstream の
+    リモートを持つ fork では upstream に解きうるので，push の先と食い違う．origin から読めなければ，
+    呼んだ側が環境変数 GH_REPO で送り先を名指しているときだけ，gh に任せる．
+    """
+    sent, data, env = [], b"", None
+    if body is not None:
+        sent, data = ["-X", method, "--input", "-"], json.dumps(body).encode()
+    own = origin_repo(repo)
+    try:
+        if own:
+            host, name = own
+            if not trusted(host):
+                raise Stop(f"origin のホスト {host} に，gh がログインしていない——GitHub のホストなら，"
+                           f"gh auth login --hostname {host} をしてから使う")
+            sent, env = ["--hostname", host, *sent], {"GH_REPO": name}
+        elif not os.environ.get("GH_REPO"):
+            raise Stop("origin が無いか，その URL から GitHub のリポジトリを読めない")
+        return json.loads(run(["gh", "api", path, *sent], repo.top, env, data).stdout)
+    except OSError as error:
+        raise Stop(f"gh が使えない：{error}") from error
+    except json.JSONDecodeError as error:
+        raise Stop(f"gh api {path} の返事が JSON でない：{error}") from error
+
+
+def repo_of(issue: dict) -> str:
+    """GitHub が返した issue の，リポジトリの名前（owner/repo）．"""
+    return issue["repository_url"].split("/repos/")[-1]
+
+
+def open_issues(repo: Repo) -> None:
+    """開いている issue の番号と題を，新しい順に出す．"""
+    found, rest = [], True
+    try:
+        site = gh(repo, API)
+        if not site["has_issues"]:  # fork は，作った時には無効になっている
+            print(f"開いている issue（{site['full_name']}）：このリポジトリは issue を無効にしている")
+            return
+        for page in range(1, ISSUES_READ // PER_PAGE + 1):
+            got = gh(repo, f"{API}/issues?state=open&per_page={PER_PAGE}&page={page}")
+            # GitHub は PR も issue として返す．
+            found += [f"{one['number']}\t{one['title']}" for one in got
+                      if "pull_request" not in one]
+            rest = len(got) == PER_PAGE
+            if not rest or len(found) >= ISSUES_SHOWN:
+                break
+    except Stop as error:
+        raise Stop(f"開いている issue の一覧を読めない——{error}") from error
+    shown = found[:ISSUES_SHOWN]
+    print(f"開いている issue（{site['full_name']}．新しい順）：{len(shown)}件"
+          + ("——下の一覧より古いものがあっても，出していない"
+             if rest or len(found) > ISSUES_SHOWN else ""))
+    print("\n".join(shown))
+
+
+def issue(repo: Repo, numbers: list[int]) -> None:
+    if not numbers:
+        open_issues(repo)
+        return
     failed = []
     for number in numbers:
         try:
-            out = run(["gh", "api", f"repos/{{owner}}/{{repo}}/issues/{number}"], top).stdout
-        except (Stop, OSError) as error:
+            got = gh(repo, f"{API}/issues/{number}")
+        except Stop as error:
             failed.append(f"#{number} を読めない——{error}")
             continue
-        got = json.loads(out)
         body = (got.get("body") or "（本文なし）").replace("\r\n", "\n")
         kind = "PR" if "pull_request" in got else "issue"
-        print(f"## #{number}（{kind}，{got['state']}）{got['title']}\n\n{clipped(body, BODY_SHOWN)}\n")
+        print(f"## {repo_of(got)}#{number}（{kind}，{got['state']}）{got['title']}\n\n"
+              f"{clipped(body, BODY_SHOWN)}\n")
     if failed:
         raise Stop("\n".join(failed))
 
@@ -511,8 +622,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     does = parser.add_subparsers(dest="does", required=True, metavar="issue|check|commit")
-    one = does.add_parser("issue", help="issue の状態・題・本文を出す")
-    one.add_argument("numbers", nargs="+", type=int, metavar="番号")
+    one = does.add_parser("issue", help="issue の状態・題・本文か，開いている issue の一覧を出す")
+    one.add_argument("numbers", nargs="*", type=int, metavar="番号",
+                     help="読む issue．渡さなければ，開いている issue の番号と題を出す")
     two = does.add_parser("check", help="案を仮の置き場で組み立てて測り，控えを出す")
     two.add_argument("folder", type=Path, metavar="案のフォルダ")
     two.add_argument("--diff", action="store_true",
@@ -526,7 +638,7 @@ def main() -> int:
     try:
         repo = open_repo()
         if args.does == "issue":
-            issue(repo.top, args.numbers)
+            issue(repo, args.numbers)
         elif args.does == "check":
             check(repo, args.folder, args.diff)
         else:

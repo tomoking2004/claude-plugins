@@ -1,6 +1,7 @@
 """リリースの材料を集め，案を確かめ，承認された案のとおりに公開する．
 
-  survey   リリース単位ごとの直近のタグ・コミット・版の参照箇所と，origin との差を出す（fetch する）
+  survey   リリース単位ごとの直近のタグ・コミット・版の参照箇所と，origin との差と，GitHub の
+           デフォルトブランチ・About 欄・直近のリリースノートを出す（fetch する）
   show     タグの注釈・指すコミットの文面・リリースノートを，手本として出す
   check    案を今の状態に当てて確かめ，控えを出す（リポジトリにも GitHub にも何も書かない）
   publish  控えが今の状態と一致するときだけ，bump コミット・タグ・push・About 欄・ノートの順に
@@ -19,6 +20,7 @@
 
 check が出すのは判断の材料で，判定ではない．控えは，HEAD・ブランチ・作業ツリー・タグ・案の
 状態を表す．publish が途中で止まれば，check からやり直すと，済んだ分を飛ばして続きを行う．
+GitHub への書き込みと，このリポジトリについての照会は，origin の push の先のリポジトリへ送る．
 終了コード：0＝済んだ（check は当たりの有無によらない），1＝進められない，2＝引数の誤り．
 Python 3.9 以降の標準ライブラリと git・gh だけで走る．
 """
@@ -39,16 +41,16 @@ sys.dont_write_bytecode = True  # 導入先のプラグインのフォルダに 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "commit-changes" / "scripts"))
 
 from commits import (  # noqa: E402
-    CLOSING, CLUTTER, Commit, Repo, Stop, capped, clipped, contents, decode, digest, has_head, hits,
-    measure, open_repo, read_terms, require_outside, run, tidy)
+    API, CLOSING, CLUTTER, Commit, Repo, Stop, capped, clipped, contents, decode, digest, gh,
+    has_head, has_origin, hits, measure, open_repo, origin_repo, read_terms, require_outside, run,
+    tidy)
 
 COMMITS_SHOWN, FILES_SHOWN, REFS_SHOWN, VERSIONS_SHOWN = 100, 12, 20, 5  # 一覧に出す件数
 LINE_SHOWN = 100  # 版の現れる行に出す字数
-NOTES_SHOWN = 8000  # show で一つのノートに出す字数
+NOTES_SHOWN = 8000  # 一つのノートに出す字数
 RETRY_WAIT = 5  # push の後，issue が閉じるのを待つ秒数
 TAGS_PER_PUSH = 3  # 一度にこれより多く push すると，GitHub はタグのイベントを作らない
 
-API = "repos/{owner}/{repo}"  # gh が今のリポジトリに解く
 VERSION = re.compile(r"\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.+-]+)?")
 TAGGED = re.compile(  # タグの中の版と，その続き．三つ以上の数から成る版を先に採る
     r".*?(?<![0-9.])\d+(?:\.\d+){2,}(?P<long>.*)|(?:.*[^0-9.])?(?:\d+\.\d+|v\d+)(?P<short>.*)")
@@ -221,10 +223,6 @@ def upstream(repo: Repo) -> str | None:
     return name if here and exists(repo, name) else None
 
 
-def has_origin(repo: Repo) -> bool:
-    return "origin" in repo.text("remote").split()
-
-
 def fetch(repo: Repo, *options: str) -> None:
     """origin の全ブランチを取り直す．一つのブランチだけを追う clone でも，遅れを見落とさない．"""
     repo.text("fetch", "-q", *options, "origin", "+refs/heads/*:refs/remotes/origin/*")
@@ -235,24 +233,19 @@ def behind(repo: Repo) -> int:
     return int(repo.text("rev-list", "--count", f"HEAD..{there}")) if there else 0
 
 
-def gh(repo: Repo, path: str, method: str = "GET", body: dict | None = None) -> dict:
-    """GitHub の REST API を呼ぶ．GraphQL を使う gh の副コマンドは，塞ぐ環境があるので使わない．"""
-    sent, data = [], b""
-    if body is not None:
-        sent, data = ["-X", method, "--input", "-"], json.dumps(body).encode()
+def release_at(repo: Repo, where: str) -> dict | None:
+    """releases/<where> のリリース．無ければ None．"""
     try:
-        return json.loads(run(["gh", "api", path, *sent], repo.top, data=data).stdout)
-    except OSError as error:
-        raise Stop(f"gh が使えない：{error}") from error
+        return gh(repo, f"{API}/releases/{where}")
+    except Stop as error:
+        if "HTTP 404" not in str(error):
+            raise
+        gh(repo, API)  # リポジトリごと引けなければ，リリースが無いとは読めない
+        return None
 
 
 def release_of(repo: Repo, tag: str) -> dict | None:
-    try:
-        return gh(repo, f"{API}/releases/tags/{quote(tag, safe='')}")
-    except Stop as error:
-        if "HTTP 404" in str(error):
-            return None
-        raise
+    return release_at(repo, f"tags/{quote(tag, safe='')}")
 
 
 def looks_early(tag: str) -> bool:
@@ -373,12 +366,18 @@ def survey(repo: Repo, pattern: str, paths: list[str]) -> None:
     if repo.text("rev-parse", "--is-shallow-repository") == "true":
         raise Stop("浅い clone なので，タグとコミットが揃わない——git fetch --unshallow --tags をしてから使う")
     units = units_of(repo, pattern, paths)
+    site = None
     if has_origin(repo):
         fetch(repo)
         there = upstream(repo)
         ahead = repo.text("rev-list", "--count", f"{there}..HEAD") if there else "全て"
         print(f"origin の {branch(repo) or '（ブランチなし）'} に対し，"
               f"未 push {ahead}，遅れ {behind(repo)}")
+        try:
+            site = gh(repo, API)
+            print(f"GitHub の {site['full_name']}：デフォルトブランチ {site['default_branch']}")
+        except Stop as error:
+            print(f"GitHub：取得不可——{error}")
     else:
         print("origin が無い")
     unchanged = []
@@ -398,11 +397,25 @@ def survey(repo: Repo, pattern: str, paths: list[str]) -> None:
             unchanged.append(tag or f"{glob}（タグもコミットも無い）")
     if unchanged:
         print(f"\n変更なし：{'，'.join(unchanged)}")
+    if site:
+        print_site(repo, site)
 
 
-def note_of(repo: Repo, tag: str) -> str:
+def print_site(repo: Repo, site: dict) -> None:
+    """About 欄の現状と，直近のリリースノートを出す．"""
+    print("\n## About 欄の現状")
+    for key, value in about_of(site).items():
+        shown = "，".join(value) if key == "topics" else value
+        print(f"{key}：{shown or '（空）'}")
+    try:
+        note = note_of(release_at(repo, "latest"))
+    except Stop as error:
+        note = f"（取得不可——{error}）"
+    print(f"\n## 直近のリリースノート（様式の手本）\n{note}")
+
+
+def note_of(release: dict | None) -> str:
     """リリースノートの，タイトルと本文．"""
-    release = release_of(repo, tag)
     if release is None:
         return "（なし）"
     body = (release["body"] or "").replace("\r\n", "\n").strip()
@@ -419,7 +432,7 @@ def show(repo: Repo, tags: list[str]) -> None:
         print(f"## {tag}\n\n### 注釈\n{'（注釈なし）' if annotation is None else annotation}\n\n"
               f"### 指すコミットの文面\n{message_of(repo, f'refs/tags/{tag}^{{commit}}')}\n")
         try:
-            print(f"### ノート\n{note_of(repo, tag)}\n")
+            print(f"### ノート\n{note_of(release_of(repo, tag))}\n")
         except Stop as error:
             failed.append(f"{tag} のノートを読めない——{error}")
     if failed:
@@ -529,7 +542,7 @@ def named_issues(repo: Repo, plan: Plan) -> list[str]:
     pushed = repo.text("log", "--encoding=UTF-8", "--format=%B",
                        f"{there}..HEAD" if there else "HEAD")
     texts = [pushed, *(unit.message or "" for unit in plan.units)]
-    own = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", repo.text("remote", "get-url", "origin"))
+    own = origin_repo(repo)
     names = {}
     for found in CLOSING.findall("\n".join(texts)):
         where, number = found.split("#")
@@ -570,9 +583,13 @@ def closing(repo: Repo, plan: Plan) -> tuple[list[str], dict[str, str], str]:
     return closes, others, ""
 
 
+def about_of(site: dict) -> dict:
+    """GitHub のリポジトリの情報のうち，About 欄の項目．"""
+    return {key: site.get(key) or empty for key, empty in ABOUT.items()}
+
+
 def about_now(repo: Repo) -> dict:
-    got = gh(repo, API)
-    return {key: got.get(key) or empty for key, empty in ABOUT.items()}
+    return about_of(gh(repo, API))
 
 
 def about_differs(now: dict, want: dict) -> list[str]:
