@@ -188,8 +188,9 @@ def annotation_of(repo: Repo, tag: str) -> str | None:
 
 
 def exists(repo: Repo, name: str) -> bool:
-    """name の指すもの（参照かコミット）が在るか．"""
-    return repo.holds("rev-parse", "--verify", "--quiet", name)
+    """name の指すもの（参照かコミット）が在るか．git が失敗すれば，無いとは読まずに止まる．"""
+    found = run(["git", "rev-parse", "--verify", "--quiet", name], repo.top, repo.env, ok=(0, 1))
+    return found.returncode == 0
 
 
 def has_tag(repo: Repo, tag: str) -> bool:
@@ -450,7 +451,10 @@ def rewrite(content: bytes, edit: Edit) -> tuple[bytes, int]:
 
 def is_bump(repo: Repo, unit: Unit, commit: str) -> bool:
     """commit が，この単位の bump コミットそのもの（文面・触れたパス・中身）か．"""
-    def blob(at: str, path: str) -> bytes:
+    def blob(at: str, path: str) -> bytes | None:
+        """at の時点の中身．パスがその時点に無ければ None．"""
+        if path not in repo.names("ls-tree", "-r", "-z", "--name-only", at, "--", path):
+            return None
         return repo.bytes("show", f"{at}:{path}").replace(b"\r\n", b"\n")
 
     if message_of(repo, commit) != unit.message or not exists(repo, f"{commit}^"):
@@ -460,14 +464,13 @@ def is_bump(repo: Repo, unit: Unit, commit: str) -> bool:
     if not names or not set(names) <= set(unit.paths()):
         return False
     want = {path: content.replace(b"\r\n", b"\n") for path, content in unit.files.items()}
-    try:
-        for edit in unit.edits:
-            if edit.path not in want:
-                want[edit.path] = blob(f"{commit}^", edit.path)
-            want[edit.path], _ = rewrite(want[edit.path], edit)
-        return all(blob(commit, path) == content for path, content in want.items())
-    except Stop:  # パスがその時点に無い
-        return False
+    for edit in unit.edits:
+        if edit.path not in want:
+            want[edit.path] = blob(f"{commit}^", edit.path)
+        if want[edit.path] is None:
+            return False
+        want[edit.path], _ = rewrite(want[edit.path], edit)
+    return all(blob(commit, path) == content for path, content in want.items())
 
 
 def committed(repo: Repo, plan: Plan, unit: Unit) -> str | None:
@@ -688,17 +691,35 @@ def check(repo: Repo, folder: Path) -> None:
 
 # ---- publish
 
+def dirty(repo: Repo) -> set[str]:
+    """作業ツリーの変わったパス．一つずつ，git status の「状態 パス」の形で持つ．"""
+    return set(repo.names("--no-optional-locks", "status", "--porcelain", "--no-renames", "-z"))
+
+
 def bump(repo: Repo, unit: Unit) -> str:
     """書き換えて bump コミットを作り，その ID を返す．できないか，案と違うものができれば，元に戻す．
 
     戻さないのは二つ——案どおりのコミットができた後で止まったとき（戻すと，コミットとファイルが
-    食い違う）と，コミットができたかを読めないとき．HEAD に残った案と違うコミットは取り消さず，
-    ファイルだけを戻す．
+    食い違う）と，コミットができたかを読めないとき．コミットを取り消すのは，案と違うコミットが
+    始めの HEAD の直後にあるときだけである．ほかの，HEAD に残ったコミットは取り消さず，ファイル
+    だけを戻す．案の外のファイルは戻せないので，状態が変わったものを告げる．
     """
     new = bumped(repo, unit, {})
     old = {path: (repo.top / path).read_bytes() if (repo.top / path).is_file() else None
            for path in new}
     paths, touched, start = sorted(new), set(new), repo.text("rev-parse", "HEAD")
+    before = dirty(repo)
+
+    def strayed() -> list[str]:
+        """案の外で，状態が始めと違うパスを告げる文．"""
+        try:
+            moved = sorted({entry[3:] for entry in dirty(repo) ^ before} - new.keys())
+        except (Stop, OSError) as unread:
+            return [f"案の外のファイルが変わっていないかは，確かめられなかった．{unread}"]
+        return [] if not moved else [
+            "案の外で，状態が変わったファイルがある（git の hook が書き換えた等）——戻していないので，"
+            f"確かめる：{'，'.join(capped(moved, FILES_SHOWN))}"]
+
     try:
         for path in paths:
             (repo.top / path).parent.mkdir(parents=True, exist_ok=True)
@@ -719,37 +740,55 @@ def bump(repo: Repo, unit: Unit) -> str:
                 repo.text("rev-parse", f"{made}:{path}") == blob for path, blob in want.items())))
             if not same]
         if wrong:
+            what = "と".join(wrong)
+            if repo.text("log", "-1", "--format=%P", made).split() != [start]:
+                # 別のコミットが上に載ったか，間に入った．どれが bump コミットかは，後始末が探す．
+                raise Stop(f"{unit.tag} の bump コミットを作った後の HEAD（{made[:7]}）は，{what}が"
+                           "案と違う．その親は，始めの HEAD でない")
             repo.text("update-ref", "-m", "release: take back", "HEAD", start, made)
-            raise Stop(f"{unit.tag} の bump コミットの{'と'.join(wrong)}が案と違ったので，コミットを"
+            raise Stop(f"{unit.tag} の bump コミットの{what}が案と違ったので，コミットを"
                        "取り消して止めた——git の hook が書き換えていないかを見る")
     except (Stop, OSError) as error:
         notes = [str(error)]
         try:
             head = repo.text("rev-parse", "HEAD")
-            done = head != start and is_bump(repo, unit, head)
+            since = repo.text("rev-list", "--ancestry-path", f"{start}..{head}").split()
+            done = next((commit for commit in since if is_bump(repo, unit, commit)), None)
         except (Stop, OSError) as unread:
             raise Stop(f"{error}\nbump コミットができたかを読めなかったので，ファイルとインデックスを"
                        f"戻していない——git status と git log で確かめる．{unread}") from error
         if done:
-            raise Stop(f"bump コミット {head[:7]} は案のとおりにできたが，その後で止まった——"
-                       f"check からやり直すと，続きを行う．{error}") from error
+            after = ("その後で止まった——check からやり直すと，続きを行う" if done == head else
+                     f"その上に別のコミットが載った（HEAD は {head[:7]}）．どれも取り消さず，ファイルも"
+                     "戻していない——誰が載せたか（post-commit の hook 等）を確かめる")
+            raise Stop("\n".join([f"bump コミット {done[:7]} は案のとおりにできたが，{after}．{error}",
+                                  *strayed()])) from error
         if head != start:
             # 同時に走った別の git のコミットかもしれないので，取り消さない．
-            notes.append(f"案と違うコミット {head[:7]} が HEAD にある——取り消していないので，誰が"
-                         "作ったかを確かめる．ファイルは元に戻したので，このコミットが書き換えを"
-                         "含めば，作業ツリーとの差が残っている")
+            more = f"（始めの HEAD より後のコミットは {len(since)}件）" if len(since) > 1 else ""
+            notes.append(f"案と違うコミット {head[:7]} が HEAD にある{more}——取り消していないので，"
+                         "誰が作ったかを確かめる．書き換えがコミットに入っていれば，元に戻した"
+                         "ファイルとの差が作業ツリーに残っている")
+        stuck = []
         for path, content in old.items():
-            if content is None:
-                (repo.top / path).unlink(missing_ok=True)
-            else:
-                (repo.top / path).write_bytes(content)
+            file = repo.top / path
+            try:
+                if content is None:
+                    file.unlink(missing_ok=True)
+                elif not file.is_file() or file.read_bytes() != content:  # 書き換える前に止まっていれば，触らない
+                    file.write_bytes(content)
+            except OSError as unwritten:
+                stuck.append(f"{path}（{unwritten}）")
+        if stuck:
+            notes.append("元に戻せなかったファイルがある——git restore で戻し（新しいファイルなら消し），"
+                         f"check からやり直す：{'，'.join(stuck)}")
         try:
             repo.with_paths("reset", "-q", paths=sorted(touched))
         except (Stop, OSError) as second:
-            notes.append("ファイルは元に戻したが，インデックスを揃えられなかった——"
-                         f"{'，'.join(sorted(touched))} を git reset で揃えてから，check から"
-                         f"やり直す．{second}")
-        raise Stop("\n".join(notes)) from error
+            notes.append(("" if stuck else "ファイルは元に戻したが，") + "インデックスを揃えられ"
+                         f"なかった——{'，'.join(sorted(touched))} を git reset で揃えてから，"
+                         f"check からやり直す．{second}")
+        raise Stop("\n".join([*notes, *strayed()])) from error
     print(f"bump コミット {made[:7]}：{unit.message.splitlines()[0]}（案と一致）", flush=True)
     return made
 
