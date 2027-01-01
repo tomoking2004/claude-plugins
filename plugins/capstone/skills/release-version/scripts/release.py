@@ -689,7 +689,12 @@ def check(repo: Repo, folder: Path) -> None:
 # ---- publish
 
 def bump(repo: Repo, unit: Unit) -> str:
-    """書き換えて bump コミットを作り，その ID を返す．できないか，案と違うものができれば，元に戻す．"""
+    """書き換えて bump コミットを作り，その ID を返す．できないか，案と違うものができれば，元に戻す．
+
+    戻さないのは二つ——案どおりのコミットができた後で止まったとき（戻すと，コミットとファイルが
+    食い違う）と，コミットができたかを読めないとき．HEAD に残った案と違うコミットは取り消さず，
+    ファイルだけを戻す．
+    """
     new = bumped(repo, unit, {})
     old = {path: (repo.top / path).read_bytes() if (repo.top / path).is_file() else None
            for path in new}
@@ -717,14 +722,34 @@ def bump(repo: Repo, unit: Unit) -> str:
             repo.text("update-ref", "-m", "release: take back", "HEAD", start, made)
             raise Stop(f"{unit.tag} の bump コミットの{'と'.join(wrong)}が案と違ったので，コミットを"
                        "取り消して止めた——git の hook が書き換えていないかを見る")
-    except (Stop, OSError):
+    except (Stop, OSError) as error:
+        notes = [str(error)]
+        try:
+            head = repo.text("rev-parse", "HEAD")
+            done = head != start and is_bump(repo, unit, head)
+        except (Stop, OSError) as unread:
+            raise Stop(f"{error}\nbump コミットができたかを読めなかったので，ファイルとインデックスを"
+                       f"戻していない——git status と git log で確かめる．{unread}") from error
+        if done:
+            raise Stop(f"bump コミット {head[:7]} は案のとおりにできたが，その後で止まった——"
+                       f"check からやり直すと，続きを行う．{error}") from error
+        if head != start:
+            # 同時に走った別の git のコミットかもしれないので，取り消さない．
+            notes.append(f"案と違うコミット {head[:7]} が HEAD にある——取り消していないので，誰が"
+                         "作ったかを確かめる．ファイルは元に戻したので，このコミットが書き換えを"
+                         "含めば，作業ツリーとの差が残っている")
         for path, content in old.items():
             if content is None:
                 (repo.top / path).unlink(missing_ok=True)
             else:
                 (repo.top / path).write_bytes(content)
-        repo.with_paths("reset", "-q", paths=sorted(touched))
-        raise
+        try:
+            repo.with_paths("reset", "-q", paths=sorted(touched))
+        except (Stop, OSError) as second:
+            notes.append("ファイルは元に戻したが，インデックスを揃えられなかった——"
+                         f"{'，'.join(sorted(touched))} を git reset で揃えてから，check から"
+                         f"やり直す．{second}")
+        raise Stop("\n".join(notes)) from error
     print(f"bump コミット {made[:7]}：{unit.message.splitlines()[0]}（案と一致）", flush=True)
     return made
 
